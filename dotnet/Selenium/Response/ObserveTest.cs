@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using OpenQA.Selenium.BiDi;
 using OpenQA.Selenium.BiDi.Network;
+using OpenQA.Selenium.Support.UI;
 
 namespace Selenium.Response;
 
@@ -35,6 +36,7 @@ public class ObserveTest : DriverTest
         });
 
         Driver.Navigate().GoToUrl("https://the-internet.herokuapp.com/broken_images");
+        new WebDriverWait(Driver, TimeSpan.FromSeconds(10)).Until(_ => errors.Count >= 2);
 
         CollectionAssert.Contains(errors.ToList(), (404, "https://the-internet.herokuapp.com/asdf.jpg"));
         CollectionAssert.Contains(errors.ToList(), (404, "https://the-internet.herokuapp.com/hjkl.jpg"));

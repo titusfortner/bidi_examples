@@ -18,6 +18,7 @@ public class SourcesTest : DriverTest
         await using var recorder = await bidi.Network.BeforeRequestSent.SubscribeAsync(e => urls.Enqueue(e.Request.Url));
 
         Driver.Navigate().GoToUrl("https://the-internet.herokuapp.com/nested_frames");
+        new WebDriverWait(Driver, TimeSpan.FromSeconds(10)).Until(_ => urls.Contains("https://the-internet.herokuapp.com/frame_left"));
 
         CollectionAssert.Contains(urls.ToList(), "https://the-internet.herokuapp.com/frame_top");
         CollectionAssert.Contains(urls.ToList(), "https://the-internet.herokuapp.com/frame_left");
@@ -46,6 +47,7 @@ public class SourcesTest : DriverTest
 
         Driver.Navigate().GoToUrl("https://the-internet.herokuapp.com/windows");
         var text = Driver.ExecuteScript(CallDataUrl);
+        new WebDriverWait(Driver, TimeSpan.FromSeconds(10)).Until(_ => urls.Contains("data:text/plain,hello"));
 
         Assert.AreEqual("hello", text);
         Assert.IsTrue(urls.Contains("data:text/plain,hello"));

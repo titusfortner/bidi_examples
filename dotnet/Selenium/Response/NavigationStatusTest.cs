@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using OpenQA.Selenium.BiDi;
 
 namespace Selenium.Response;
@@ -10,16 +9,18 @@ public class NavigationStatusTest : DriverTest
     public async Task NavigationStatus()
     {
         await using var bidi = await Driver.AsBiDiAsync();
-        var statuses = new ConcurrentDictionary<string, int>();
-        await using var recorder = await bidi.Network.ResponseCompleted.SubscribeAsync(e =>
-        {
-            if (e.Navigation is not null) statuses[e.Request.Url] = e.Response.Status;
-        });
+        await using var responses = await bidi.Network.ResponseCompleted.StreamAsync();
 
         Driver.Navigate().GoToUrl("https://the-internet.herokuapp.com/status_codes/404");
+        var notFound = await responses.ReadAllAsync()
+            .FirstAsync(e => e.Navigation is not null && e.Request.Url == "https://the-internet.herokuapp.com/status_codes/404")
+            .AsTask().WaitAsync(TimeSpan.FromSeconds(10));
         Driver.Navigate().GoToUrl("https://the-internet.herokuapp.com/status_codes/200");
+        var found = await responses.ReadAllAsync()
+            .FirstAsync(e => e.Navigation is not null && e.Request.Url == "https://the-internet.herokuapp.com/status_codes/200")
+            .AsTask().WaitAsync(TimeSpan.FromSeconds(10));
 
-        Assert.AreEqual(404, statuses["https://the-internet.herokuapp.com/status_codes/404"]);
-        Assert.AreEqual(200, statuses["https://the-internet.herokuapp.com/status_codes/200"]);
+        Assert.AreEqual(404, notFound.Response.Status);
+        Assert.AreEqual(200, found.Response.Status);
     }
 }

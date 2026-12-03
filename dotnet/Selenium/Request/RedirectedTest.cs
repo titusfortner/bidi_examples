@@ -4,6 +4,7 @@ using OpenQA.Selenium;
 using OpenQA.Selenium.BiDi;
 using OpenQA.Selenium.BiDi.BrowsingContext;
 using OpenQA.Selenium.BiDi.Network;
+using OpenQA.Selenium.Support.UI;
 
 namespace Selenium.Request;
 
@@ -69,6 +70,7 @@ public class RedirectedTest : DriverTest
         });
 
         Driver.Navigate().GoToUrl("https://httpbin.org/redirect/2");
+        new WebDriverWait(Driver, TimeSpan.FromSeconds(10)).Until(_ => chain.Count >= 3);
 
         CollectionAssert.AreEqual(
             new[] { (302, "https://httpbin.org/redirect/2"), (302, "https://httpbin.org/relative-redirect/1"), (200, "https://httpbin.org/get") },
