@@ -17,6 +17,8 @@ How to read an entry:
 - **Evidence** is where users were seen doing this: PW Playwright, WD WebdriverIO, CY Cypress,
   SE Selenium docs, tests or issues (with issue numbers), rec = motivated only by the record.
 - **Site** is the public page the tests use (see [Sites](#sites)).
+- **Not available in** names a library that has no test for a row because it cannot do it, and says
+  why. `Selenium .NET today` is the API Selenium .NET ships now, not the decided one.
 - Each row of the test table is one test: what it does, and the one thing it asserts.
 
 The handler mechanics entries describe rules of the Selenium record. Other libraries show what they do
@@ -139,6 +141,9 @@ with none is not answered.
 - Record: decided (2, 3)
 - Evidence: PW, SE 12115
 - Site: the-internet `/basic_auth`, httpbin `/basic-auth/alice/wonderland`
+- Not available in: Playwright (`credentials_per_origin`, `credentials_by_url`: credentials are one
+  static set per browser context, with no challenge handler); Dramaturge (`credentials_by_url`:
+  credentials are a static list matched by scheme and realm, with no callable)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -153,6 +158,7 @@ The credentials are wrong or the challenge is cancelled, and the test can tell t
 - Record: decided (3)
 - Evidence: SE 15844 (30 comments), SE docs and tests, PW
 - Site: the-internet `/basic_auth`
+- Not available in: Dramaturge (`cancel`: it has no way to cancel a challenge)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -167,6 +173,7 @@ Change or remove credentials in the middle of a session.
 - Evidence: PW
 - Site: the-internet `/basic_auth`, httpbin `/basic-auth/alice/wonderland`
 - Note: browsers cache accepted credentials per origin, so the second step uses the other site.
+- Not available in: Playwright (credentials are fixed when the browser context is created)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -180,6 +187,8 @@ Credentials apply in a tab opened later, or in one tab only.
 - Record: decided (11)
 - Evidence: SE 14062; narrowing to one tab is rec only
 - Site: the-internet `/basic_auth`, httpbin `/basic-auth/alice/wonderland`
+- Not available in: Playwright (`one_tab_only`: credentials belong to the browser context, not to a
+  page)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -289,6 +298,8 @@ such as a refused connection.
 - Site: the fruit app
 - Note: the record defines no way to choose the error, so Selenium projects leave `fail_with_reason`
   out.
+- Not available in: Dramaturge and Selenium .NET today (`fail_with_reason`: neither can choose the
+  error a failed request reports)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -527,6 +538,8 @@ handler opted in at registration.
 - Site: httpbin `/post`, `/forms/post`, the-internet `/upload`
 - Note: in Playwright, Chromium leaves the file's content out of the multipart body a handler sees.
   Firefox includes it.
+- Not available in: Playwright (`with_opt_in`: there is nothing to opt in to, the body is always
+  available)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -544,6 +557,7 @@ Act only on requests whose body has a given value, such as a GraphQL operation.
 - Record: decided (10, 4)
 - Evidence: CY, WD
 - Site: httpbin `/post`
+- Not available in: Dramaturge (a route does not expose the request body)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -556,6 +570,7 @@ Change one field of a posted body and send it on.
 - Record: decided (10, 5)
 - Evidence: SE 11479, PW
 - Site: httpbin `/post`
+- Not available in: Dramaturge (a route does not expose the request body)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -595,6 +610,7 @@ Change a header on a real response, such as turning caching off.
 - Record: decided (4, 5)
 - Evidence: CY
 - Site: httpbin `/cache/60`, which answers with `Cache-Control: public, max-age=60`
+- Not available in: Dramaturge (it cannot intercept at the response phase)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -607,6 +623,7 @@ Change the status of a real response, alone or with a new body.
 - Record: decided (4, 5)
 - Evidence: SE 11332, 15422
 - Site: httpbin `/get`, `/status/404`
+- Not available in: Dramaturge (it cannot intercept at the response phase)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -620,6 +637,7 @@ Replace the body of a real response wholesale.
 - Record: decided (4)
 - Evidence: PW, WD, SE
 - Site: the fruit app
+- Not available in: Dramaturge (it cannot intercept at the response phase)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -687,6 +705,8 @@ Pass the real response through with part of its body changed.
 - Record: not defined
 - Evidence: PW, CY, WD guides
 - Site: the fruit app
+- Not available in: Dramaturge (it cannot intercept at the response phase); Selenium .NET today (the
+  body does not exist yet when a response is intercepted)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -727,6 +747,8 @@ Nothing is in flight.
 - Record: not defined
 - Evidence: WD, SE 14221, 11800
 - Site: the fruit app
+- Not available in: Dramaturge (it has no idle wait); Selenium .NET today (it has no idle wait, only
+  events to count by hand)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -743,6 +765,7 @@ Remove one handler, or clear a family, in the middle of a test.
 
 - Record: decided (1)
 - Site: the fruit app
+- Not available in: Selenium .NET today (`clear_handlers`: nothing clears every intercept at once)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -756,6 +779,8 @@ Two handlers each change the same request.
 
 - Record: decided (5)
 - Site: httpbin `/headers`
+- Not available in: Selenium .NET today (the low-level API has no handler chain: every subscription
+  gets the same event and the first to continue the request wins)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -767,6 +792,7 @@ Two handlers each change the same request.
 
 - Record: decided (4)
 - Site: httpbin `/headers`
+- Not available in: Selenium .NET today (the low-level API has no handler chain)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -778,6 +804,7 @@ A handler that raises fails the request, later handlers do not run, and the erro
 
 - Record: decided (7)
 - Site: httpbin `/html`, `/headers`
+- Not available in: Selenium .NET today (the low-level API has no handler chain)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -789,6 +816,8 @@ Read the unmodified request after another handler has staged a change.
 
 - Record: decided (9)
 - Site: httpbin `/headers`
+- Not available in: Dramaturge (a route cannot pass a changed request on, so there is no staged change
+  to compare against); Selenium .NET today (the low-level API has no handler chain)
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -812,6 +841,7 @@ A handler scoped to a user context covers the tabs opened in it later, and no ot
 
 - Record: decided (11), blocked on [17681](https://github.com/SeleniumHQ/selenium/pull/17681)
 - Site: httpbin `/headers`
+- Not available in: Selenium .NET today (an intercept cannot be limited to a user context)
 
 | Test | Does | Asserts |
 |---|---|---|
