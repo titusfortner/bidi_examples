@@ -39,7 +39,7 @@ Each language has a directory with one project per library:
 ```
 python/      selenium/   playwright_sync/   playwright_async/
 java/        selenium/   playwright/
-dotnet/      Selenium/   Playwright/
+dotnet/      Selenium/   Playwright/        Dramaturge/
 ```
 
 Every scenario is one file with the same name in every project, so `request/headers` can be opened in
@@ -47,6 +47,11 @@ each and compared.
 
 ## Status
 
-- Python Playwright, sync and async: every scenario.
+- Python Playwright (sync and async) and .NET Playwright: every scenario Playwright can do.
+- .NET Dramaturge: every scenario Dramaturge can do.
+- .NET Selenium: live tests of what Selenium .NET can do today with its current API. The placeholders
+  for the decided API are not written yet.
 - Python Selenium: one scenario, `request/headers`. Its other files predate the decision record.
-- Java and .NET: predate the decision record and are being replaced.
+- Java: predates the decision record and is being replaced.
+
+Where a library has no test for a scenario because it cannot do it, the catalog says so and why.
