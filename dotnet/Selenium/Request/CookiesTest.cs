@@ -35,6 +35,7 @@ public class CookiesTest : DriverTest
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
         await context.NavigateAsync("https://httpbin.org/cookies/set?flavor=vanilla", new() { Wait = ReadinessState.Complete });
 
+        // Setting the cookie redirects to /cookies, so the intercept is added only after it.
         await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent], new() { UrlPatterns = ["https://httpbin.org/cookies"] });
         await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
         {
