@@ -1,13 +1,13 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Dramaturge;
 using Dramaturge.MSTest;
 using WebDriverBiDi.BrowsingContext;
-using WebDriverBiDi.Network;
 
-namespace DramaturgeExamples.Patterns;
+namespace DramaturgeExamples.Request;
 
 [TestClass]
-public class FormsTest : PageTest
+public class FilterTest : PageTest
 {
     private static Task AddTestHeader(Route route)
     {
@@ -17,7 +17,7 @@ public class FormsTest : PageTest
     }
 
     [TestMethod]
-    public async Task StringPattern()
+    public async Task OneUrl()
     {
         await Page.RouteAsync("https://httpbin.org/headers", AddTestHeader);
 
@@ -26,58 +26,52 @@ public class FormsTest : PageTest
         await Page.NavigateAsync("https://httpbin.org/get");
         JsonNode getEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
 
-        Assert.IsNotNull(headersEcho["headers"]!["X-Test"]);
+        Assert.AreEqual("1", (string?)headersEcho["headers"]!["X-Test"]);
         Assert.IsNull(getEcho["headers"]!["X-Test"]);
     }
 
     [TestMethod]
-    public async Task ComponentPattern()
+    public async Task SeveralUrls()
     {
-        await Page.RouteAsync(request => true, AddTestHeader, new UrlPatternPattern { HostName = "httpbin.org", PathName = "/get" });
+        await Page.RouteAsync(request => request.Url is "https://httpbin.org/headers" or "https://httpbin.org/get", AddTestHeader);
+
+        await Page.NavigateAsync("https://httpbin.org/headers");
+        JsonNode headersEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
+        await Page.NavigateAsync("https://httpbin.org/get");
+        JsonNode getEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
+        await Page.NavigateAsync("https://httpbin.org/anything");
+        JsonNode anythingEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
+
+        Assert.AreEqual("1", (string?)headersEcho["headers"]!["X-Test"]);
+        Assert.AreEqual("1", (string?)getEcho["headers"]!["X-Test"]);
+        Assert.IsNull(anythingEcho["headers"]!["X-Test"]);
+    }
+
+    [TestMethod]
+    public async Task WholeHost()
+    {
+        await Page.RouteAsync(new Regex("^https://httpbin\\.org/"), AddTestHeader);
 
         await Page.NavigateAsync("https://httpbin.org/headers");
         JsonNode headersEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
         await Page.NavigateAsync("https://httpbin.org/get");
         JsonNode getEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
 
-        Assert.IsNotNull(getEcho["headers"]!["X-Test"]);
-        Assert.IsNull(headersEcho["headers"]!["X-Test"]);
+        Assert.AreEqual("1", (string?)headersEcho["headers"]!["X-Test"]);
+        Assert.AreEqual("1", (string?)getEcho["headers"]!["X-Test"]);
     }
 
     [TestMethod]
-    public async Task NarrowInCallable()
+    public async Task PathPrefix()
     {
-        await Page.RouteAsync(
-            request => true,
-            route => route.Request.Url.EndsWith("/get") ? AddTestHeader(route) : Task.CompletedTask,
-            new UrlPatternPattern { HostName = "httpbin.org" });
+        await Page.RouteAsync(request => request.Url.StartsWith("https://httpbin.org/anything/api/"), AddTestHeader);
 
-        await Page.NavigateAsync("https://httpbin.org/headers");
-        JsonNode headersEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
-        await Page.NavigateAsync("https://httpbin.org/get");
-        JsonNode getEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
+        await Page.NavigateAsync("https://httpbin.org/anything/api/users");
+        JsonNode usersEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
+        await Page.NavigateAsync("https://httpbin.org/anything/other");
+        JsonNode otherEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
 
-        Assert.IsNotNull(getEcho["headers"]!["X-Test"]);
-        Assert.IsNull(headersEcho["headers"]!["X-Test"]);
-    }
-
-    [TestMethod]
-    public async Task GlobForwarded()
-    {
-        await Page.RouteAsync("https://httpbin.org/*", AddTestHeader);
-
-        await Page.NavigateAsync("https://httpbin.org/headers");
-        JsonNode headersEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
-        await Page.NavigateAsync("https://httpbin.org/get");
-        JsonNode getEcho = JsonNode.Parse(await Page.Locate(new CssLocator("body")).InnerTextAsync())!;
-
-        Assert.IsNull(headersEcho["headers"]!["X-Test"]);
-        Assert.IsNull(getEcho["headers"]!["X-Test"]);
-    }
-
-    [TestMethod]
-    public async Task InvalidPattern()
-    {
-        await Assert.ThrowsAsync<Exception>(() => Page.RouteAsync(request => true, AddTestHeader, new UrlPatternString("http://[not a url")));
+        Assert.AreEqual("1", (string?)usersEcho["headers"]!["X-Test"]);
+        Assert.IsNull(otherEcho["headers"]!["X-Test"]);
     }
 }
