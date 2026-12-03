@@ -121,6 +121,9 @@ status codes, and text the test itself supplied.
 | the-internet | `https://the-internet.herokuapp.com` | `/basic_auth` and `/digest_auth` (both `admin` / `admin`), `/status_codes/<code>`, `/broken_images`, `/hovers` (three `.jpg` avatars), `/nested_frames`, `/windows` (a link that opens `/windows/new` in a new tab), `/upload`. |
 | the fruit app | `https://demo.playwright.dev/api-mocking/` | A page that gets `api/v1/fruits` and lists the names. It shows `Loading...` until the JSON arrives. The real list includes `Strawberry`. |
 
+Two other hosts appear in a few tests and are never reached: `https://example.com/`, which is always
+mocked or sent elsewhere, and `nonexistent.invalid`, which does not resolve.
+
 Three phrases recur in the tests:
 
 - **The echo** is httpbin's JSON answer. When a test navigates to an echo URL it parses the text of the
