@@ -1,0 +1,10 @@
+from playwright.async_api import Browser
+
+
+async def test_digest(browser: Browser):
+    context = await browser.new_context(http_credentials={"username": "admin", "password": "admin"})
+    page = await context.new_page()
+
+    await page.goto("https://the-internet.herokuapp.com/digest_auth")
+
+    assert "Congratulations!" in await page.inner_text("body")
