@@ -1,11 +1,13 @@
-from playwright.sync_api import BrowserContext, Page
+from playwright.sync_api import Page, expect
 
 
-def test_log_requests(context: BrowserContext, page: Page):
-    """Test logging all requests made during page navigation."""
-    requests = []
-    context.on("request", lambda request: requests.append(request.url))
-    
-    page.goto("https://demo.playwright.dev/todomvc/")
-    
-    assert len(requests) == 5
+def test_log_requests(page: Page):
+    log = []
+    page.on("request", lambda request: log.append((request.method, request.url)))
+
+    page.goto("https://demo.playwright.dev/api-mocking/")
+    expect(page.get_by_text("Strawberry")).to_be_visible()
+
+    urls = [url for _, url in log]
+    assert "https://demo.playwright.dev/api-mocking/" in urls
+    assert "https://demo.playwright.dev/api-mocking/api/v1/fruits" in urls
