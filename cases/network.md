@@ -41,6 +41,7 @@ for the same setup and assert their own behavior, or leave the test out when the
 | [`request/fail`](#requestfail-) | decided (4) | ★ |
 | [`request/mock_override`](#requestmock_override-) | decided (6) | ★ |
 | [`request/mock_when`](#requestmock_when-) | decided (2, 4) | ★ |
+| [`request/filter`](#requestfilter-) | decided (2) | ★ |
 | [`request/mock_times`](#requestmock_times-) | decided (1, 4) | ★ |
 | [`request/mock_delay`](#requestmock_delay-) | decided (4) | ★ |
 | [`request/headers`](#requestheaders-) | decided (5) | ★ |
@@ -69,7 +70,6 @@ for the same setup and assert their own behavior, or leave the test out when the
 | [`wait/request`](#waitrequest) | not defined | |
 | [`wait/idle`](#waitidle) | not defined | |
 | [`registration/remove`](#registrationremove-) | decided (1) | ★ |
-| [`patterns/forms`](#patternsforms-) | decided (2) | ★ |
 | [`chain/accumulate`](#chainaccumulate-) | decided (5) | ★ |
 | [`chain/submit`](#chainsubmit-) | decided (4) | ★ |
 | [`chain/exception`](#chainexception-) | decided (7) | ★ |
@@ -328,6 +328,28 @@ Each test registers one handler for `/anything`, with or without a query string,
 | `mock_by_query` | Condition: the query has `mock=1`. The page calls `/anything?mock=1`, then `/anything`. | The first answer is the mock. The second is the echo. |
 | `mock_by_header` | Condition: the request has `X-App-Version: 1.0`. The page calls `/anything` with that header, then without. | The first answer is the mock. The second is the echo. |
 
+### `request/filter` ★
+
+Choose which requests a handler sees: one URL, several, a whole host, or everything under a path.
+
+- Record: decided (2)
+- Evidence: PW, CY, WD
+- Site: httpbin `/headers`, `/get`, `/anything`
+- Note: each library filters in its own idiom, and showing that is the point. Selenium has no globs: a
+  pattern is a URL string or URL components, and anything they cannot say is a broader pattern
+  narrowed in the callable. Filtering by method, header or query is `request/mock_when`; by resource
+  type is `request/block`.
+
+Each test registers one handler that adds `X-Test: 1`, opens the URLs its row names, and reads whether
+each echo's `headers` has `X-Test`.
+
+| Test | Does | Asserts |
+|---|---|---|
+| `one_url` | The handler is for exactly `https://httpbin.org/headers`. Opens `/headers` and `/get`. | `/headers` has it. `/get` does not. |
+| `several_urls` | One handler is for both `https://httpbin.org/headers` and `https://httpbin.org/get`. Opens both, and `/anything`. | `/headers` and `/get` have it. `/anything` does not. |
+| `whole_host` | The handler is for everything on the host `httpbin.org`. Opens `/headers` and `/get`. | Both have it. |
+| `path_prefix` | The handler is for everything under `https://httpbin.org/anything/api/`. Opens `/anything/api/users` and `/anything/other`. | `/anything/api/users` has it. `/anything/other` does not. |
+
 ### `request/mock_times` ★
 
 The first call is mocked and later calls are real, or a 503 is followed by a 200 to exercise retry
@@ -451,6 +473,9 @@ Add or drop a request cookie.
 - Evidence: owner request. Playwright ignores a `Cookie` header set in a route handler and offers the
   context's cookie store instead.
 - Site: httpbin `/cookies`, which answers `{"cookies": {...}}` with the cookies it received
+
+Each test changes the cookie from inside a handler, in whatever way the library offers there. Changing
+cookies with no handler involved is not a network scenario and has no test.
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -725,25 +750,6 @@ Remove one handler, or clear a family, in the middle of a test.
 | `clear_handlers` | Registers the mock and a second handler that fails every `.css` request. Opens the fruit app, clears the request handlers, reloads. | The page shows `Mocked Fruit`, then `Strawberry`. |
 | `remove_while_in_flight` | Registers a mock that waits until the test has removed it before responding. Opens the fruit app, then reloads. | The first load still shows `Mocked Fruit`, since the event was already in flight. After the reload, `Strawberry`. |
 
-### `patterns/forms` ★
-
-The forms a URL pattern can take, and what an invalid one does.
-
-- Record: decided (2)
-- Site: httpbin `/headers`, `/get`
-
-Each test but the last registers one handler that adds `X-Test: 1`, then opens `/headers` and `/get`
-and reads whether each echo's `headers` has `X-Test`.
-
-| Test | Does | Asserts |
-|---|---|---|
-| `string_pattern` | Pattern: the string `https://httpbin.org/headers`. | `/headers` has it. `/get` does not. |
-| `component_pattern` | Pattern: components with hostname `httpbin.org` and pathname `/get`. | `/get` has it. `/headers` does not. |
-| `mixed_list` | Patterns: both of the above in one list. | Both have it. |
-| `narrow_in_callable` | Pattern: components with hostname `httpbin.org`. The callable adds the header only when the URL ends in `/get`. | `/get` has it. `/headers` does not. |
-| `glob_forwarded` | Pattern: the string `https://httpbin.org/*`. | Neither has it. The string was sent as it is and matched literally. |
-| `invalid_pattern` | Registers a handler with the pattern string `http://[not a url`. | Registration raises in the binding. |
-
 ### `chain/accumulate` ★
 
 Two handlers each change the same request.
@@ -823,7 +829,10 @@ Folded into a neighbour as tests: `auth/cancel` into `auth/rejected`, `auth/per_
 `auth/by_origin`, `request/mock_document` into `request/mock_resource`, `request/fail_reason` into
 `request/fail`, `request_body/form`, `request_body/binary` and `request_body/opt_in` into
 `request_body/read`, `response/redirect` into `request/redirected`, `response_body/save` into
-`response_body/read`, `patterns/invalid` into `patterns/forms`, `scope/session` into `scope/window`.
+`response_body/read`, `scope/session` into `scope/window`.
+
+Replaced: `patterns/forms` and `patterns/invalid` tested how patterns behave, not how users filter.
+`request/filter` covers the filtering; the glob and invalid-pattern tests are gone.
 
 Parked, because no evidence was found in any source: authentication on a subresource, delaying a real
 response, request timing and sizes, listing past requests without having subscribed.
