@@ -1,0 +1,132 @@
+# Conventions
+
+How every project in this repo is laid out. They were fixed by doing one scenario, `request/headers`,
+in the three Python projects; those files are the reference.
+
+## One scenario, one file
+
+[cases/network.md](cases/network.md) lists the scenarios. Each scenario is one file per project, named
+from its id, and each row of its test table is one test, named from the row.
+
+| Language | `request/headers`, test `add_header` |
+|---|---|
+| Python | `request/test_headers.py`, `test_add_header` |
+| Java | `request/HeadersTest.java`, `addHeader` |
+| .NET | `Request/HeadersTest.cs`, `AddHeader` |
+| JavaScript | `request/headers.spec.ts`, `add header` |
+| Ruby | `request/headers_spec.rb`, `add header` |
+
+A file holds the tests of its scenario and nothing else. A scenario the catalog lists with no site has
+no file in any project.
+
+## A minimal harness
+
+Each project has one fixture file (`conftest.py` in Python) that starts the browser and hands the test
+a driver or a page. There are no base classes, helper modules or shared utilities. A test should read
+top to bottom on its own.
+
+- **Browser.** The environment variable `BROWSER` picks it. Selenium takes `chrome` (the default),
+  `firefox` or `edge`. Playwright takes `chromium` (the default), `firefox` or `webkit`.
+- **Headless.** Browsers run headless unless `HEADED` is set.
+- **A new browser for every test**, so nothing is cached between tests.
+- **Firefox starts with its JSON viewer off** (`devtools.jsonview.enabled` is false), so a JSON page's
+  body text is the plain JSON in every browser.
+- **A browser that cannot run an example** skips it for that browser with a one-line reason, for
+  example `@pytest.mark.skipif(os.environ.get("BROWSER") == "firefox", reason="...")`.
+
+## URLs
+
+Tests run against the public sites named in the catalog. URLs are written out in the test. There is no
+base URL setting.
+
+Where the catalog says "the page calls" a URL, the test runs `fetch` in the page and reads what it
+resolves to. The script is a constant at the top of the file, named for what it calls:
+
+```python
+CALL_HEADERS = "fetch('/headers', {headers: {'X-App-Version': '1.0'}}).then(response => response.json())"
+```
+
+Where the catalog says "the echo" for a page the test navigated to, the test parses the body text as
+JSON.
+
+## Selenium projects
+
+No Selenium binding implements decision record 18279 yet, so a Selenium test has three parts:
+
+```python
+pytestmark = pytest.mark.xfail(
+    strict=True,
+    reason="pending: Selenium Python does not implement decision record 18279 yet (SeleniumHQ/selenium#18051)",
+)
+
+
+def test_add_header(driver):
+    # Expected API:
+    # driver.network.add_request_handler(
+    #     ["https://httpbin.org/headers"],
+    #     lambda request: request.add_header("Authorization", "Bearer token-123"),
+    # )
+
+    driver.get("https://httpbin.org/html")
+    headers = driver.execute_script(CALL_HEADERS)["headers"]
+
+    assert headers.get("Authorization") == "Bearer token-123"
+```
+
+**The expected block** is the code the binding is expected to accept, commented out in the place it
+will run.
+
+- Its first line is exactly `Expected API:` in the language's line comment, so the blocks can be found
+  by searching for it.
+- Every following line is the code with the comment marker and one space in front. Uncommenting is
+  removing that prefix.
+- A blank line ends it.
+- It is a first draft of the likely shape, not a specification. Take the names from the source for
+  that binding:
+
+  | Binding | Source for names |
+  |---|---|
+  | Python | [PR 18051](https://github.com/SeleniumHQ/selenium/pull/18051) |
+  | Java | the record's Java examples |
+  | Ruby | the record's Ruby examples and [PR 18409](https://github.com/SeleniumHQ/selenium/pull/18409) |
+  | .NET, JavaScript | a direct transliteration of the record, with a line in the file saying so |
+
+**The rest of the test is live**: the navigation, the interaction and the assertion run as written.
+
+**The pending marker** covers the whole file. Where the test framework can mark a test as expected to
+fail, use that, so the live part still runs and is known to work: `pytest.mark.xfail(strict=True)` in
+Python, `pending` in RSpec. Otherwise disable the test with the same reason. The reason is always
+
+```
+pending: Selenium <Language> does not implement decision record 18279 yet (<tracking link>)
+```
+
+with the binding's PR as the link, or the tracking issue `SeleniumHQ/selenium#18019` when there is
+none. A pending test must fail on its assertion, not on an error, so read values in a way that cannot
+raise (`headers.get(...)`, not `headers[...]`).
+
+When the binding ships, the change is: uncomment the block and delete the marker. Because the marker
+is strict, a pending test that starts passing fails the run, which is the cue to do that.
+
+**A scenario marked `not defined`** in the catalog has no file in a Selenium project: no test, no
+skipped test and no comment. The file is added when a record defines the API.
+
+Only the .NET Selenium project also shows what works today, as a live test above the expected block.
+
+## Running
+
+Each project has a README with its own commands. For Python:
+
+```bash
+pip install -r requirements.txt
+```
+
+```bash
+pytest request/test_headers.py
+```
+
+```bash
+BROWSER=firefox pytest request/test_headers.py
+```
+
+The Playwright projects also need `playwright install` once.
