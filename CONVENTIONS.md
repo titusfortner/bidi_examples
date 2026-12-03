@@ -22,8 +22,9 @@ no file in any project.
 ## A minimal harness
 
 Each project has one fixture file (`conftest.py` in Python) that starts the browser and hands the test
-a driver or a page. There are no base classes, helper modules or shared utilities. A test should read
-top to bottom on its own.
+a driver or a page. Where the test framework has no fixtures, as with MSTest, that file is a base
+class, and it holds generic setup and teardown only. There are no helper modules or shared utilities,
+and nothing about network handling lives outside the test. A test should read top to bottom on its own.
 
 - **Browser.** The environment variable `BROWSER` picks it. Selenium takes `chrome` (the default),
   `firefox` or `edge`. Playwright takes `chromium` (the default), `firefox` or `webkit`.
