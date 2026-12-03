@@ -321,8 +321,8 @@ Block a third-party host, or block by file extension or resource type.
 | Test | Does | Asserts |
 |---|---|---|
 | `block_host` | Fails every request to `httpbin.org`. Opens the fruit app, then the page calls `https://httpbin.org/get`. | The call is rejected. The page shows `Strawberry`. |
-| `block_extension` | Fails every request whose path ends in `.jpg`, opens `/hovers`. | The first avatar image has a `naturalWidth` of 0. |
-| `block_resource_type` | Fails every image request, opens `/hovers`. | The first avatar image has a `naturalWidth` of 0. |
+| `block_extension` | Fails every request whose path ends in `.jpg`, opens `/hovers`. | The first avatar image (`.figure img`) has a `naturalWidth` of 0. |
+| `block_resource_type` | Fails every image request, opens `/hovers`. | The first avatar image (`.figure img`) has a `naturalWidth` of 0. |
 
 ### `request/mock_json` ★
 
@@ -385,8 +385,8 @@ or header.
 - Evidence: CY, WD, PW
 - Site: httpbin `/anything`
 
-Each test registers one handler for `/anything` that responds with `{"mocked": true}` when its
-condition holds, and otherwise settles nothing. A real answer is the echo, which has a `url`.
+Each test registers one handler for `/anything`, with or without a query string, that responds with
+`{"mocked": true}` when its condition holds, and otherwise settles nothing. A real answer is the echo, which has a `url`.
 
 | Test | Does | Asserts |
 |---|---|---|
@@ -489,7 +489,7 @@ Swap a script, stylesheet or image for local content.
 |---|---|---|
 | `mock_stylesheet` | Responds to every `.css` request with `body { background-color: rgb(255, 0, 0) !important; }`, opens `/hovers`. | The computed background colour of `body` is `rgb(255, 0, 0)`. |
 | `mock_script` | Responds to every `.js` request with `document.getElementById('root').textContent = 'mocked script';` as `text/javascript`, opens the fruit app. | `#root` is `mocked script`. |
-| `mock_image` | Responds to every `.jpg` request with `cases/fixtures/logo.svg` as `image/svg+xml`, opens `/hovers`. | The first avatar image has a `naturalWidth` of 40. |
+| `mock_image` | Responds to every `.jpg` request with `cases/fixtures/logo.svg` as `image/svg+xml`, opens `/hovers`. | The first avatar image (`.figure img`) has a `naturalWidth` of 40. |
 
 ### `request/mock_document`
 
@@ -667,12 +667,13 @@ Bodies from forms: urlencoded, and multipart with a file.
 - Record: decided (10)
 - Evidence: PW tests
 - Site: httpbin `/forms/post`, the-internet `/upload`
-- Note: Playwright cannot capture multipart bodies outside Firefox.
+- Note: in Playwright, Chromium leaves the file's content out of the multipart body a handler sees.
+  Firefox includes it.
 
 | Test | Does | Asserts |
 |---|---|---|
 | `urlencoded` | Registers a handler for `/post` that keeps the body. Opens `/forms/post`, types `Ada` in the customer name field, submits. | The kept body contains `custname=Ada`. |
-| `multipart` | Registers a handler for `/upload` that keeps the body. Opens `/upload`, chooses `cases/fixtures/upload.txt`, submits. | The kept body contains `filename="upload.txt"` and `hello upload`. |
+| `multipart` | Registers a handler for `/upload` that keeps the body of the `POST`, since opening the page is a `GET` of the same URL. Opens `/upload`, chooses `cases/fixtures/upload.txt`, submits. | The kept body contains `filename="upload.txt"` and `hello upload`. |
 
 ### `request_body/binary`
 
@@ -780,7 +781,7 @@ Observe a 3xx hop, and the redirect chain of a page load.
 
 | Test | Does | Asserts |
 |---|---|---|
-| `redirect_chain` | Records the status and URL of each response, opens `/redirect/2`. | In order: 302 `/redirect/2`, 302 `/relative-redirect/1`, 200 `/get`. |
+| `redirect_chain` | Records the status and URL of each document response, opens `/redirect/2`. | In order: 302 `/redirect/2`, 302 `/relative-redirect/1`, 200 `/get`. |
 
 ### `response/cookies`
 
@@ -898,7 +899,7 @@ The nth call to an endpoint, or several calls in any order.
 
 | Test | Does | Asserts |
 |---|---|---|
-| `third_call` | Opens the fruit app and reloads it twice, waiting for the third response from `api/v1/fruits`. | The wait resolves with status 200. |
+| `third_call` | Waits for the third response from `api/v1/fruits`. Opens the fruit app and reloads it twice, each time after `Strawberry` is showing, so no call is cut off by the reload. | The wait resolves with status 200. Firefox reports this revalidated response as 304. |
 | `several_in_any_order` | Opens the fruit app while waiting for both `api/v1/fruits` and the page's stylesheet. | Both waits resolve with status 200. |
 
 ### `wait/body_match`
