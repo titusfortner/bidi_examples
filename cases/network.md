@@ -57,7 +57,7 @@ for the same setup and assert their own behavior, or leave the test out when the
 | [`request/mock_cors`](#requestmock_cors) | decided (4) | |
 | [`request/hold`](#requesthold) | decided (5) | |
 | [`request/method`](#requestmethod) | decided (5) | |
-| [`request/cookies`](#requestcookies) | decided (5) | |
+| [`request/cookies`](#requestcookies) | not defined | |
 | [`request/sources`](#requestsources) | decided (11) | |
 | [`request/redirected`](#requestredirected) | decided (3, 5) | |
 | [`request/real_failure`](#requestreal_failure) | decided (5) | |
@@ -102,7 +102,7 @@ for the same setup and assert their own behavior, or leave the test out when the
 | [`scope/user_context`](#scopeuser_context) | decided (11) | |
 | [`scope/both`](#scopeboth) | decided (11) | |
 
-75 scenarios, 39 in the first pass. 63 are decided and 12 are not defined.
+75 scenarios, 39 in the first pass. 62 are decided and 13 are not defined.
 
 Three scenarios have no public page to run against yet and so have no tests: `auth/proxy`,
 `request/hold` and `request_body/large`. None is in the first pass.
@@ -556,8 +556,10 @@ Change the method.
 
 Add or drop a request cookie.
 
-- Record: decided (5)
-- Evidence: none; Playwright forbids it
+- Record: not defined. The record has no cookie API. The repo owner wants a handler to manage cookies
+  with Selenium's existing cookie methods and objects.
+- Evidence: owner request. Playwright ignores a `Cookie` header set in a route handler and offers the
+  context's cookie store instead.
 - Site: httpbin `/cookies`, which answers `{"cookies": {...}}` with the cookies it received
 
 | Test | Does | Asserts |
