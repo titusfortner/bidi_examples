@@ -64,3 +64,17 @@ async def test_glob_forwarded(page: Page):
 
     assert "X-Test" in headers_echo["headers"]
     assert "X-Test" in get_echo["headers"]
+
+
+async def test_invalid_pattern(page: Page):
+    matched = []
+
+    async def record(route: Route):
+        matched.append(route.request.url)
+        await route.continue_()
+
+    await page.route("http://[not a url", record)
+
+    await page.goto("https://httpbin.org/html")
+
+    assert matched == []

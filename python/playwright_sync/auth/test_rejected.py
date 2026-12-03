@@ -1,4 +1,4 @@
-from playwright.sync_api import Browser
+from playwright.sync_api import Browser, Page
 
 
 def test_wrong_credentials(browser: Browser):
@@ -9,3 +9,9 @@ def test_wrong_credentials(browser: Browser):
 
     assert "Congratulations!" not in page.inner_text("body")
     assert response.status == 401
+
+
+def test_cancel(page: Page):
+    page.goto("https://the-internet.herokuapp.com/basic_auth")
+
+    assert page.inner_text("body") == "Not authorized"

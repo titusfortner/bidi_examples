@@ -39,3 +39,14 @@ def test_mock_image(page: Page):
     page.goto("https://the-internet.herokuapp.com/hovers")
 
     assert page.locator(".figure img").first.evaluate("image => image.naturalWidth") == 40
+
+
+def test_mock_document(page: Page):
+    page.route(
+        "https://example.com/",
+        lambda route: route.fulfill(body="<h1>Mocked Page</h1>", content_type="text/html"),
+    )
+
+    page.goto("https://example.com/")
+
+    assert page.inner_text("h1") == "Mocked Page"
