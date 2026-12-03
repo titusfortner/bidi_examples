@@ -1,17 +1,37 @@
 # BiDi Examples
 
-Side-by-side examples of browser network handling (authentication, requests, responses, body capture)
-in Selenium, Playwright, WebdriverIO and Dramaturge.
+For the things people actually do with browser network traffic, what does the code look like in each
+library? This repo answers that with side-by-side examples in Selenium, Playwright, WebdriverIO and
+Dramaturge.
+
+- **It is organized by what a user wants to do.** Every scenario is a goal someone has, such as
+  mocking an API, adding a token, or reading what a form posted, written the way a user of that
+  library would write it.
+- **Selenium's examples are meant to be its real implementation.** The goal is running code against
+  the API each binding ships. Until a binding has implemented a feature, its example holds placeholder
+  code written from Selenium's accepted decision records, and that placeholder is replaced by the real
+  code when the binding ships. Where no decision has been accepted, there is no Selenium example yet.
+- **Differences between libraries are the point.** They appear as different code for the same goal, or
+  as a missing example with a stated reason.
+- **It is not a test suite for any library.** It does not check bindings against a decision record,
+  track browser support, or pin down edge-case behavior.
+
+It is for the people implementing Selenium's bindings, who need to see the intended usage in every
+language, and for anyone comparing how these libraries handle the same job.
+
+## Where Selenium is today
 
 Selenium's network API is decided in decision record
 [18279](https://github.com/SeleniumHQ/selenium/blob/trunk/docs/decisions/18279-network-handler-behavior.md).
-This repo shows, for each thing users actually do, the code each Selenium binding is expected to accept
-next to working code in the other libraries.
+No binding implements it yet, so every Selenium network example is currently a placeholder: the code
+the binding is expected to accept, commented out in the place it will run, with the rest of the test
+live and the test marked pending. The placeholder is a first draft of the likely shape, not a
+specification.
 
 ## How it is organized
 
 - [cases/network.md](cases/network.md) is the list of scenarios: what the user wants, the public page
-  the tests use, what each test asserts, and whether the record defines a Selenium API for it.
+  the tests use, what each test asserts, and whether a decision record defines a Selenium API for it.
 - [CONVENTIONS.md](CONVENTIONS.md) says how a scenario becomes a file and a test in every project.
 
 Each language has a directory with one project per library:
@@ -25,15 +45,8 @@ dotnet/      Selenium/   Playwright/
 Every scenario is one file with the same name in every project, so `request/headers` can be opened in
 each and compared.
 
-## Selenium examples
-
-No Selenium binding implements the record yet. A Selenium example therefore holds the expected code as
-a commented block in the place it will run, with the rest of the test live and the test marked
-pending. The commented code is a first draft of the likely shape, not a specification. Scenarios the
-record does not define have no Selenium example at all.
-
 ## Status
 
-The Python projects have been moved to the new layout and hold one scenario, `request/headers`, done
-to the conventions. The other files in the Python, Java and .NET projects predate the record and are
-being replaced scenario by scenario.
+- Python Playwright, sync and async: every scenario.
+- Python Selenium: one scenario, `request/headers`. Its other files predate the decision record.
+- Java and .NET: predate the decision record and are being replaced.
