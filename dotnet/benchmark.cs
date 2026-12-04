@@ -26,7 +26,9 @@ for (var i = 0; i < args.Length; i++)
 
 if (report is not null)
 {
-    PrintTables(Directory.GetFiles(report, "*.tsv").Order().SelectMany(ReadRows).ToList(), perRun: true);
+    var files = Directory.GetFiles(report, "*.tsv").Order().ToList();
+    PrintTables(files.Where(path => !path.EndsWith(".requests.tsv")).SelectMany(ReadRows).ToList(), perRun: true);
+    PrintRequestDifferences(files.Where(path => path.EndsWith(".requests.tsv")).SelectMany(ReadRequests).ToList());
     return 0;
 }
 
@@ -73,6 +75,8 @@ Console.WriteLine($"run took {runClock.Elapsed.TotalSeconds:F1} s");
 Console.WriteLine();
 
 if (File.Exists(file)) PrintTables(ReadRows(file).ToList(), perRun: false);
+var requestsFile = Path.ChangeExtension(file, ".requests.tsv");
+if (File.Exists(requestsFile)) PrintRequestDifferences(ReadRequests(requestsFile).ToList());
 return failed ? 1 : 0;
 
 (int ExitCode, string Output) Dotnet(string arguments, Dictionary<string, string>? environment)
@@ -89,20 +93,27 @@ return failed ? 1 : 0;
 static string EscapeFilter(string value) =>
     string.Concat(value.Select(character => @"\()&|=!~,".Contains(character) ? $@"\{character}" : character.ToString()));
 
-static IEnumerable<Row> ReadRows(string path)
+static IEnumerable<Func<string, string>> ReadTsv(string path)
 {
     var lines = File.ReadAllLines(path).Where(line => line.Length > 0).ToList();
     var columns = lines[0].Split('\t').Select((name, index) => (name, index)).ToDictionary(column => column.name, column => column.index);
     foreach (var line in lines.Skip(1))
     {
         var fields = line.Split('\t');
-        string Field(string name) => fields[columns[name]];
-        double Number(string name) => double.Parse(Field(name), CultureInfo.InvariantCulture);
-        var test = Field("test").Split('.');
-        yield return new Row(Field("run"), Field("library"), test[0], test[1], Field("site"),
-            Number("dom_content_loaded_ms"), Number("load_ms"), Number("requests_seen"), Number("requests_held"), Number("hold_ms"));
+        yield return name => columns.TryGetValue(name, out var index) ? fields[index] : "";
     }
 }
+
+static IEnumerable<Row> ReadRows(string path) => ReadTsv(path).Select(field =>
+{
+    double Number(string name) => double.TryParse(field(name), CultureInfo.InvariantCulture, out var value) ? value : double.NaN;
+    var test = field("test").Split('.');
+    return new Row(field("run"), field("library"), test[0], test[1], field("site"),
+        Number("dom_content_loaded_ms"), Number("load_ms"), Number("page_requests"), Number("requests_seen"), Number("requests_held"), Number("hold_ms"));
+});
+
+static IEnumerable<Request> ReadRequests(string path) => ReadTsv(path).Select(field =>
+    new Request(field("load"), field("library"), field("test"), field("site"), field("source"), field("url"), field("blocked")));
 
 void PrintTables(List<Row> rows, bool perRun)
 {
@@ -129,16 +140,52 @@ void PrintTables(List<Row> rows, bool perRun)
             Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
         }
 
-        Console.WriteLine("requests seen / requests held / total hold ms, medians");
+        Console.WriteLine("page requests / requests seen / requests held / total hold ms, medians");
         foreach (var (variant, run) in lines)
         {
             var cells = libraries.Select(library =>
             {
                 var loads = Select(rows, group.Key.Site, library, run, group.Key.Scenario, variant).ToList();
                 return loads.Count == 0 ? "-".PadRight(32)
-                    : $"{Median(loads.Select(row => row.Seen)),4:F0} / {Median(loads.Select(row => row.Held)),4:F0} / {Median(loads.Select(row => row.HoldMs)),7:F1}".PadRight(32);
+                    : $"{(loads.Any(row => double.IsNaN(row.Page)) ? "-" : Median(loads.Select(row => row.Page)).ToString("F0")),3} /{Median(loads.Select(row => row.Seen)),3:F0} / {Median(loads.Select(row => row.Held)),3:F0} / {Median(loads.Select(row => row.HoldMs)),6:F1}".PadRight(32);
             });
             Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
+        }
+        Console.WriteLine();
+    }
+}
+
+void PrintRequestDifferences(List<Request> requests)
+{
+    foreach (var group in requests.Where(request => request.Source == "handler").GroupBy(request => (request.Test, request.Site)))
+    {
+        var loads = requests.Where(request => request.Test == group.Key.Test && request.Site == group.Key.Site).GroupBy(request => request.Load).ToList();
+        var counts = new Dictionary<string, Dictionary<string, (int Handler, int Page, int Unblocked)>>();
+        foreach (var load in loads)
+        {
+            var library = load.First().Library;
+            var handler = load.Where(request => request.Source == "handler").Select(request => request.Url).ToHashSet();
+            var page = load.Where(request => request.Source == "page").Select(request => request.Url).ToHashSet();
+            var unblocked = load.Where(request => request.Blocked == "false").Select(request => request.Url).ToHashSet();
+            foreach (var url in handler.Union(page).Where(url => handler.Contains(url) != page.Contains(url) || unblocked.Contains(url)))
+            {
+                var byLibrary = counts.TryGetValue(url, out var existing) ? existing : counts[url] = [];
+                var (handlerOnly, pageOnly, notBlocked) = byLibrary.GetValueOrDefault(library);
+                byLibrary[library] = (handlerOnly + (page.Contains(url) ? 0 : 1), pageOnly + (handler.Contains(url) ? 0 : 1), notBlocked + (unblocked.Contains(url) ? 1 : 0));
+            }
+        }
+
+        var loadCounts = libraries.Select(library => $"{library} {loads.Count(load => load.First().Library == library)}");
+        Console.WriteLine($"{group.Key.Test} on {group.Key.Site}: URLs not in both the handler's list and the page's");
+        Console.WriteLine($"loads with the URL in the handler's list only (h), the page's only (p), seen but not blocked (u); loads: {string.Join(", ", loadCounts)}");
+        Console.WriteLine(string.Concat(libraries.Select(library => library[..3].PadRight(8))) + "url");
+        if (counts.Count == 0) Console.WriteLine("none");
+        foreach (var (url, byLibrary) in counts.OrderBy(entry => entry.Key))
+        {
+            var cells = libraries.Select(library => byLibrary.TryGetValue(library, out var count)
+                ? string.Concat(count.Handler > 0 ? $"h{count.Handler}" : "", count.Page > 0 ? $"p{count.Page}" : "", count.Unblocked > 0 ? $"u{count.Unblocked}" : "")
+                : "-");
+            Console.WriteLine(string.Concat(cells.Select(cell => cell.PadRight(8))) + (url.Length > 120 ? url[..117] + "..." : url));
         }
         Console.WriteLine();
     }
@@ -153,4 +200,6 @@ static double Median(IEnumerable<double> values)
     return sorted.Count % 2 == 1 ? sorted[sorted.Count / 2] : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2;
 }
 
-record Row(string Run, string Library, string Scenario, string Variant, string Site, double DomContentLoaded, double Load, double Seen, double Held, double HoldMs);
+record Row(string Run, string Library, string Scenario, string Variant, string Site, double DomContentLoaded, double Load, double Page, double Seen, double Held, double HoldMs);
+
+record Request(string Load, string Library, string Test, string Site, string Source, string Url, string Blocked);

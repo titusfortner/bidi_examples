@@ -7,13 +7,13 @@ using OpenQA.Selenium.BiDi.Network;
 namespace Selenium.Benchmark;
 
 // Classic navigation and scripts hang in Chrome while a request is intercepted (SeleniumHQ/selenium#17373),
-// so every test here navigates and reads timings through the BiDi browsing context.
+// so every test here navigates and reads the page through the BiDi browsing context.
 [TestClass]
 [DoNotParallelize]
 [BenchmarkOnly]
 public class LogTest : DriverTest
 {
-    private const string ReadTiming = """
+    private const string ReadPage = """
         async () => {
             let timing = performance.getEntriesByType('navigation')[0];
             while (!timing || timing.loadEventEnd === 0) {
@@ -26,6 +26,7 @@ public class LogTest : DriverTest
                 domContentLoadedEventEnd: timing.domContentLoadedEventEnd,
                 loadEventEnd: timing.loadEventEnd,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }
         """;
@@ -38,9 +39,9 @@ public class LogTest : DriverTest
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
-        var timing = await context.Script.CallFunctionAsync<string>(ReadTiming, awaitPromise: true);
+        var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        BenchmarkRow.Append(TestContext, site, timing!, 0, 0, TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page!, [], TimeSpan.Zero);
     }
 
     [TestMethod]
@@ -49,13 +50,13 @@ public class LogTest : DriverTest
     {
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
-        var log = new ConcurrentQueue<(string Method, string Url, long Status)>();
-        await using var logger = await bidi.Network.ResponseCompleted.SubscribeAsync(e => log.Enqueue((e.Request.Method, e.Request.Url, e.Response.Status)));
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked)>();
+        await using var logger = await bidi.Network.ResponseCompleted.SubscribeAsync(e => log.Enqueue((e.Request.Method, e.Request.Url, (int)e.Response.Status, null)));
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
-        var timing = await context.Script.CallFunctionAsync<string>(ReadTiming, awaitPromise: true);
+        var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        BenchmarkRow.Append(TestContext, site, timing!, log.Count, 0, TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page!, log, TimeSpan.Zero);
     }
 
     [TestMethod]
@@ -64,15 +65,14 @@ public class LogTest : DriverTest
     {
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
-        int seen = 0, held = 0;
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked)>();
         long holdTicks = 0;
         var errors = new ConcurrentQueue<Exception>();
         await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent]);
         await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
         {
-            Interlocked.Increment(ref seen);
+            log.Enqueue((e.Request.Method, e.Request.Url, null, e.IsBlocked));
             if (!e.IsBlocked) return;
-            Interlocked.Increment(ref held);
             var start = Stopwatch.GetTimestamp();
             try
             {
@@ -86,9 +86,9 @@ public class LogTest : DriverTest
         });
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
-        var timing = await context.Script.CallFunctionAsync<string>(ReadTiming, awaitPromise: true);
+        var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
         Assert.IsEmpty(errors);
-        BenchmarkRow.Append(TestContext, site, timing!, seen, held, TimeSpan.FromTicks(holdTicks));
+        BenchmarkRow.Append(TestContext, site, page!, log, TimeSpan.FromTicks(holdTicks));
     }
 }

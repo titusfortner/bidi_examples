@@ -7,7 +7,7 @@ namespace Playwright.Benchmark;
 [BenchmarkOnly]
 public class LogTest : BrowserTest
 {
-    private const string ReadTiming = """
+    private const string ReadPage = """
         async () => {
             let timing = performance.getEntriesByType('navigation')[0];
             while (!timing || timing.loadEventEnd === 0) {
@@ -20,6 +20,7 @@ public class LogTest : BrowserTest
                 domContentLoadedEventEnd: timing.domContentLoadedEventEnd,
                 loadEventEnd: timing.loadEventEnd,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }
         """;
@@ -29,35 +30,34 @@ public class LogTest : BrowserTest
     public async Task Baseline(string site)
     {
         await Page.GotoAsync(site);
-        var timing = await Page.EvaluateAsync<string>(ReadTiming);
+        var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        BenchmarkRow.Append(TestContext, site, timing, 0, 0, TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page, [], TimeSpan.Zero);
     }
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     public async Task Observe(string site)
     {
-        var log = new ConcurrentQueue<(string Method, string Url, int Status)>();
-        Page.Response += (_, response) => log.Enqueue((response.Request.Method, response.Url, response.Status));
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked)>();
+        Page.Response += (_, response) => log.Enqueue((response.Request.Method, response.Url, response.Status, null));
 
         await Page.GotoAsync(site);
-        var timing = await Page.EvaluateAsync<string>(ReadTiming);
+        var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        BenchmarkRow.Append(TestContext, site, timing, log.Count, 0, TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page, log, TimeSpan.Zero);
     }
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     public async Task Intercept(string site)
     {
-        int seen = 0, held = 0;
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked)>();
         long holdTicks = 0;
         var errors = new ConcurrentQueue<Exception>();
         await Page.RouteAsync("**/*", async route =>
         {
-            Interlocked.Increment(ref seen);
-            Interlocked.Increment(ref held);
+            log.Enqueue((route.Request.Method, route.Request.Url, null, true));
             var start = Stopwatch.GetTimestamp();
             try
             {
@@ -71,9 +71,9 @@ public class LogTest : BrowserTest
         });
 
         await Page.GotoAsync(site);
-        var timing = await Page.EvaluateAsync<string>(ReadTiming);
+        var page = await Page.EvaluateAsync<string>(ReadPage);
 
         Assert.IsEmpty(errors);
-        BenchmarkRow.Append(TestContext, site, timing, seen, held, TimeSpan.FromTicks(holdTicks));
+        BenchmarkRow.Append(TestContext, site, page, log, TimeSpan.FromTicks(holdTicks));
     }
 }

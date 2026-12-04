@@ -19,7 +19,9 @@ public static class DramaturgeSetUp
 
 public class BrowserFromEnvironment : DramaturgeAssemblyFixture
 {
-    protected override BrowserLauncherBuilder ConfigureLauncher(BrowserLauncherBuilder builder)
+    protected override BrowserLauncherBuilder ConfigureLauncher(BrowserLauncherBuilder builder) => CreateLauncher();
+
+    public static BrowserLauncherBuilder CreateLauncher()
     {
         BrowserKind browser = Enum.Parse<BrowserKind>(Environment.GetEnvironmentVariable("BROWSER") ?? "chrome", ignoreCase: true);
         BrowserLauncherBuilder launcher = BrowserLauncher.Configure(browser)
@@ -30,6 +32,32 @@ public class BrowserFromEnvironment : DramaturgeAssemblyFixture
         }
 
         return launcher;
+    }
+}
+
+// PageTest shares one browser process per invocation; benchmark tests each start their own, as Selenium and Playwright do.
+public abstract class NewBrowserPageTest
+{
+    private BrowserGroup group = null!;
+
+    public TestContext TestContext { get; set; } = null!;
+
+    protected Browser Browser { get; private set; } = null!;
+
+    protected Page Page { get; private set; } = null!;
+
+    [TestInitialize]
+    public async Task StartBrowserAsync()
+    {
+        group = await BrowserGroup.LaunchAsync(BrowserFromEnvironment.CreateLauncher());
+        Browser = await group.CreateBrowserAsync();
+        Page = await Browser.NewPageAsync();
+    }
+
+    [TestCleanup]
+    public async Task StopBrowserAsync()
+    {
+        await group.DisposeAsync();
     }
 }
 
@@ -48,26 +76,40 @@ public sealed class BenchmarkOnlyAttribute : ConditionBaseAttribute
 
 public static class BenchmarkRow
 {
-    public const string Header = "run\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\trequests_seen\trequests_held\thold_ms";
+    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms";
 
-    public static void Append(TestContext context, string site, string timing, int seen, int held, TimeSpan hold)
+    public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator";
+
+    public static void Append(TestContext context, string site, string pageJson, IReadOnlyCollection<(string Method, string Url, int? Status, bool? Blocked)> handler, TimeSpan hold)
     {
         string path = Environment.GetEnvironmentVariable("BENCHMARK")!;
-        JsonNode page = JsonNode.Parse(timing)!;
-        string version = typeof(Page).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+        JsonNode page = JsonNode.Parse(pageJson)!;
+        string run = Environment.GetEnvironmentVariable("BENCHMARK_RUN") ?? "manual";
+        string load = Guid.NewGuid().ToString("N")[..8];
+        string test = $"{context.FullyQualifiedTestClassName!.Split('.').Last()}.{context.TestName}";
+        JsonArray pageRequests = page["requests"]!.AsArray();
         string[] fields =
         [
-            Environment.GetEnvironmentVariable("BENCHMARK_RUN") ?? "manual",
+            run, load,
             DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-            "Dramaturge", version,
+            "Dramaturge", typeof(Page).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0],
             Environment.GetEnvironmentVariable("BROWSER") ?? "chrome", (string)page["browserVersion"]!,
-            $"{context.FullyQualifiedTestClassName!.Split('.').Last()}.{context.TestName}", site,
+            test, site,
             ((double)page["domContentLoadedEventEnd"]!).ToString("F1", CultureInfo.InvariantCulture),
             ((double)page["loadEventEnd"]!).ToString("F1", CultureInfo.InvariantCulture),
-            seen.ToString(CultureInfo.InvariantCulture), held.ToString(CultureInfo.InvariantCulture),
+            pageRequests.Count.ToString(CultureInfo.InvariantCulture),
+            handler.Count.ToString(CultureInfo.InvariantCulture),
+            handler.Count(request => request.Blocked == true).ToString(CultureInfo.InvariantCulture),
             hold.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture),
         ];
         if (!File.Exists(path)) File.AppendAllText(path, Header + "\n");
         File.AppendAllText(path, string.Join('\t', fields) + "\n");
+
+        string requestsPath = Path.ChangeExtension(path, ".requests.tsv");
+        List<string> lines = handler.Select(request => string.Join('\t', run, load, "Dramaturge", test, site, "handler", request.Method, request.Url, request.Status?.ToString(CultureInfo.InvariantCulture) ?? "", request.Blocked?.ToString().ToLowerInvariant() ?? "", ""))
+            .Concat(pageRequests.Select(request => string.Join('\t', run, load, "Dramaturge", test, site, "page", "", (string)request!["url"]!, request["status"]?.ToString() ?? "", "", (string?)request["initiator"] ?? "")))
+            .ToList();
+        if (!File.Exists(requestsPath)) File.AppendAllText(requestsPath, RequestsHeader + "\n");
+        File.AppendAllLines(requestsPath, lines);
     }
 }
