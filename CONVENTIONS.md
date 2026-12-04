@@ -120,35 +120,47 @@ The three .NET projects also hold performance tests of the network features, in 
 directory beside the functional tests and on the same harness. A benchmark file is named for its
 scenario like any other file (`Benchmark/LogTest.cs`) and has the same name and tests in every project:
 one test per way of using the feature, and `Baseline`, which uses no network feature. Each test loads
-one page and writes one row. The site is a data row, with the URL written out.
+one page in a newly started browser and writes one row. The site is a data row, with the URL written
+out. Dramaturge's `PageTest` shares one browser process per invocation, so its benchmark tests use
+`NewBrowserPageTest`, which starts and closes one per test as the Selenium and Playwright harnesses do.
 
 - **The gate.** `BENCHMARK` names the file rows are appended to. Unset, every benchmark test is skipped
   by the `BenchmarkOnly` attribute, so a plain `dotnet test` never loads a site for them. Selenium's
   benchmark classes are also `[DoNotParallelize]`, so one page loads at a time.
-- **Measurements stay in the test.** Request counts and hold time are taken inside the handler. The
-  page timings and the browser version come from the script constant `ReadTiming`, whose text is the
-  same in every project. The fixture file gains only the gate and `BenchmarkRow`, which writes the row.
+- **Measurements stay in the test.** The handler records each request it is called for (method, URL,
+  status when it has one, and whether the browser held it) and times its own hold. The page timings,
+  the browser version and the page's own list of requests (its navigation entry and resource timing
+  entries) come from the script constant `ReadPage`, whose text is the same in every project. The
+  fixture file gains only the gate and `BenchmarkRow`, which writes the row and the request lines.
 - **A row** is one tab-separated line, with a header line when the file is new:
 
   | Column | Value |
   |---|---|
   | `run` | `BENCHMARK_RUN`, set by the runner, or `manual` |
+  | `load` | an id for the load, shared with its request lines |
   | `time` | when the row was written, UTC |
   | `library`, `library_version` | from the library's assembly |
   | `browser`, `browser_version` | `BROWSER` or its default, and the version the page reports |
   | `test` | `LogTest.Intercept` |
   | `site` | the data row |
   | `dom_content_loaded_ms`, `load_ms` | `domContentLoadedEventEnd` and `loadEventEnd` from navigation timing |
+  | `page_requests` | entries in the page's own list when it was read |
   | `requests_seen` | requests the handler was called for |
   | `requests_held` | of those, requests the browser held for it |
   | `hold_ms` | total time from the handler's start to its continue returning |
 
+- **Request lines** go to a second file beside the first, its name ending `.requests.tsv` in place of
+  `.tsv`: one line per request per load, with `run`, `load`, `library`, `test`, `site`, `source`
+  (`handler` or `page`), `method`, `url`, `status`, `blocked` (for intercepts) and `initiator` (for the
+  page's list).
 - **The runner.** From `dotnet/`, `dotnet run benchmark.cs -- [rounds] [site or scenario]` builds the
   three projects and runs every benchmark test in all three, round by round (5 rounds unless given).
   Each run is one file in `.local/research/network-handler-perf-data/` (`--data` changes it), and the
   runner prints, per scenario and site, each variant's median, range and number of loads by library,
-  as a raw time and as the difference from that library's own `Baseline`.
-  `dotnet run benchmark.cs -- <data directory>` prints the same table with one line per run.
+  as a raw time and as the difference from that library's own `Baseline`. It then prints, per test and
+  site, the URLs that are in only one of the handler's list and the page's, or that the handler saw
+  but the browser did not hold, with the number of loads for each library.
+  `dotnet run benchmark.cs -- <data directory>` prints the same for every run in it, one line per run.
 
 ## Running
 
