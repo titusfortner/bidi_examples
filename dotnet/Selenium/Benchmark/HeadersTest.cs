@@ -28,6 +28,7 @@ public class HeadersTest : DriverTest
                 loadEventEnd: timing.loadEventEnd,
                 timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                viewport: innerWidth + 'x' + innerHeight,
                 requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }

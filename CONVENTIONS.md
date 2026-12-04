@@ -120,7 +120,8 @@ The three .NET projects also hold performance tests of the network features, in 
 directory beside the functional tests and on the same harness. A benchmark file is named for its
 scenario like any other file (`Benchmark/LogTest.cs`) and has the same name and tests in every project:
 one test per way of using the feature, and in `LogTest` also `Baseline`, which uses no network feature.
-Each test loads one page in a newly started browser and writes one row. The site is a data row, with
+Each test loads one page in a newly started browser, with a 1280 x 720 viewport (Playwright's default)
+set by each project's fixture file, and writes one row. The site is a data row, with
 the URL written out; any other data row value is the test's variant and is written after its name.
 Dramaturge's `PageTest` shares one browser process per invocation, so its benchmark tests use
 `NewBrowserPageTest`, which starts and closes one per test as the Selenium and Playwright harnesses do.
@@ -130,8 +131,25 @@ Where a library cannot do a test, the test is absent from that project:
 | File | What it measures | Absent |
 |---|---|---|
 | `LogTest` | log every request: `Observe`, or `Intercept` and continue | none |
+| `BlockTest` | fail requests to 20 tracker, ad and image hosts of the news page: `Narrow` (the browser stops only those hosts) or `Universal` (it stops every request and the handler matches the host) | `Predicate` in Selenium and Dramaturge (below) |
+| `MockTest` | answer the demo page's fruits request with a stub: `Narrow` or `Universal` | `Predicate` in Selenium and Dramaturge |
+| `HeadersTest` | add a header to every request to the site's own host: `Narrow` or `Universal` | `Predicate` in Selenium and Dramaturge |
 | `WaitTest` | wait for one response during the load: `Observe` with the library's own wait, or `Intercept` it in the response phase and let it through | Dramaturge `Intercept`: Dramaturge has no response-phase interception |
 | `WorkTest` | a handler doing work on every request, as each library dispatches it: `Observe` or `Intercept`, with the work as the variant | Dramaturge `Observe`: `Page` has no request event and `NetworkTrafficMonitor` has no per-request callback |
+
+`LogTest` runs on all five sites, `BlockTest` on the news page, `MockTest` and `WaitTest` on the demo
+page, `HeadersTest` on the article and the demo page, and `WorkTest` on the article, the news page and
+the request burst page.
+
+`Narrow` is a different mechanism in each library: Selenium puts URL patterns on the intercept and
+Dramaturge a `filter:` on the route, so the browser stops only the matches, while Playwright's server
+stops every request in the browser and forwards only those matching a glob route to the client.
+`Predicate` is Playwright only: a route with a condition on the URL, which Playwright asks about every
+request, so every request makes the trip to the client as in `Universal`. In Selenium a condition on
+the URL is the handler's own check, and a Dramaturge route's condition always runs in the client, so in
+both it is the `Universal` test. Where a route's condition rejects requests (Dramaturge's routes,
+Playwright's `Predicate`), the library continues them without calling the handler, so the condition logs
+each request.
 
 `WorkTest`'s variants are `blocking` (append a line to a file, flush it, then `Thread.Sleep(20)`),
 `awaited` (`Task.Delay(20)`) and `command` (read the page's title from the browser). Playwright calls a
@@ -146,10 +164,13 @@ document request.
   benchmark classes are also `[DoNotParallelize]`, so one page loads at a time.
 - **Measurements stay in the test.** The handler records each request it is called for (method, URL,
   status when it has one, whether the browser held it, and when it started) and times each hold. The
-  page timings, the browser version and the page's own list of requests (its navigation entry and
-  resource timing entries, with their start times) come from the script constant `ReadPage`, whose
-  text is the same in every project. The fixture file gains only the gate and `BenchmarkRow`, which
-  writes the row and the request lines.
+  page timings, the browser version, the viewport and the page's own list of requests (its navigation
+  entry and resource timing entries, with their start times) come from the script constant `ReadPage`,
+  whose text is the same in every project. The fixture file gains only the gate, `BenchmarkRow`, which
+  writes the row and the request lines, and the viewport. The viewport is set the way each library
+  offers it: Playwright's context `ViewportSize`, Dramaturge's `BrowserOptions.Viewport` in
+  `NewBrowserPageTest`, and in Selenium a BiDi `browsingContext.setViewport` when the driver starts,
+  which applies to the functional tests too.
 - **Counts stop at the load event.** The load event is where `load_ms` ends, so the
   counts on a row are of requests that started before `loadEventEnd`. A handler's start time is an
   epoch time compared with the page's `timeOrigin` plus `loadEventEnd`: Selenium uses the event's
@@ -157,14 +178,17 @@ document request.
   and a Playwright route the client clock when it is called. Playwright's `Request.Timing.StartTime`
   is a `float`, too coarse for an epoch time, so the `Page.Response` observer records none and its
   requests are placed by finding their URL in the page's list.
-- **A second finish line.** The browser does not wait for an observer, and a waited-for response may
-  come after the load event, so `WorkTest` and `WaitTest` also record when the feature's work was done,
-  on the client clock, as `finish_ms` from the page's time origin. In `WorkTest` that is when the last
+- **A second finish line.** The browser does not wait for an observer, and a waited-for or stubbed
+  response may come after the load event, so `WorkTest`, `WaitTest` and `MockTest` also record when the
+  feature's work was done, as `finish_ms` from the page's time origin. In `WorkTest` that is when the last
   handler for a request that started before the load event returned; the test waits until every handler
   called has returned and none has been called for a second, and then reads the page. In `WaitTest` it is
   when the test's code has the response: `Observe` when the wait returns, which in each library's wait as
   the examples write it is not before the navigation has returned, and `Intercept` when the handler is
-  called with the response.
+  called with the response. Both are on the client clock. In `MockTest` it is the stubbed response's
+  `responseEnd` in the page's resource timing, read once the page shows the stub, on the page's clock:
+  the list may already be on the page when the test looks, so the time it is seen would measure the
+  test, not the stub.
 - **A row** is one tab-separated line, with a header line when the file is new:
 
   | Column | Value |
@@ -183,6 +207,7 @@ document request.
   | `hold_ms` | total time from the handler's start to its continue returning, for those held requests |
   | `page_requests_total`, `requests_seen_total` | the same two lists uncut, as they stood when the page was read |
   | `finish_ms` | when the feature's work was done, from the page's time origin; empty for tests without a second finish line |
+  | `viewport` | `innerWidth` x `innerHeight` as the page reports it |
 
 - **Request lines** go to a second file beside the first, its name ending `.requests.tsv` in place of
   `.tsv`: one line per request per load, with `run`, `load`, `library`, `test`, `site`, `source`
@@ -196,7 +221,7 @@ document request.
   three projects and runs every benchmark test in all three, round by round (5 rounds unless given), or
   only those of the scenarios and sites given.
   Each run is one file in `.local/research/network-handler-perf-data/` (`--data` changes it), and the
-  runner prints, per scenario and site, each variant's median, range and number of loads by library,
+  runner prints the viewports the rows report, then, per scenario and site, each variant's median, range and number of loads by library,
   as a raw time and as the difference from that library's `LogTest.Baseline` on that site in the same
   run, then the same for `finish_ms` where the scenario has it, and the request counts. It
   then prints, per test and site, the URLs started before the load event that are in only one of the

@@ -5,7 +5,7 @@ using WebDriverBiDi.Network;
 
 namespace DramaturgeExamples.Benchmark;
 
-// Predicate is Playwright only: a Dramaturge route's condition always runs in the client, so it is Universal.
+// No Predicate test: a route's condition always runs in the client, so a predicate route is the Universal test.
 [TestClass]
 [BenchmarkOnly]
 public class BlockTest : NewBrowserPageTest
@@ -24,6 +24,7 @@ public class BlockTest : NewBrowserPageTest
                 loadEventEnd: timing.loadEventEnd,
                 timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                viewport: innerWidth + 'x' + innerHeight,
                 requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }

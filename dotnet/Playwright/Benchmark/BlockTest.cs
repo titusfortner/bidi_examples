@@ -22,6 +22,7 @@ public class BlockTest : BrowserTest
                 loadEventEnd: timing.loadEventEnd,
                 timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                viewport: innerWidth + 'x' + innerHeight,
                 requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }
@@ -108,10 +109,14 @@ public class BlockTest : BrowserTest
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
         var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
         var errors = new ConcurrentQueue<Exception>();
-        await Page.RouteAsync(url => Hosts.Contains(new Uri(url).Host), async route =>
+        // Logged in the predicate: requests it rejects are continued by Playwright and never reach the handler.
+        await Page.RouteAsync(url =>
+        {
+            log.Enqueue(("", url, null, true, (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds));
+            return Hosts.Contains(new Uri(url).Host);
+        }, async route =>
         {
             var received = (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds;
-            log.Enqueue((route.Request.Method, route.Request.Url, null, true, received));
             var start = Stopwatch.GetTimestamp();
             try
             {

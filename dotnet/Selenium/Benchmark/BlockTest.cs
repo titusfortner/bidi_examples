@@ -8,7 +8,7 @@ namespace Selenium.Benchmark;
 
 // Classic navigation and scripts hang in Chrome while a request is intercepted (SeleniumHQ/selenium#17373),
 // so every test here navigates and reads the page through the BiDi browsing context.
-// Predicate is Playwright only: here a condition on the URL is the handler's own check, which is Universal.
+// No Predicate test: a BiDi intercept takes only URL patterns, so matching in the client is the Universal test.
 [TestClass]
 [DoNotParallelize]
 [BenchmarkOnly]
@@ -28,6 +28,7 @@ public class BlockTest : DriverTest
                 loadEventEnd: timing.loadEventEnd,
                 timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                viewport: innerWidth + 'x' + innerHeight,
                 requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }

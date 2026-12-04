@@ -113,7 +113,7 @@ static IEnumerable<Row> ReadRows(string path) => ReadTsv(path).Select(field =>
     double Count(string name) => field("page_requests_total") == "" ? double.NaN : Number(name);
     var test = field("test").Split('.', 2);
     return new Row(field("run"), field("library"), test[0], test[1], field("site"),
-        Number("dom_content_loaded_ms"), Number("load_ms"), Count("page_requests"), Count("requests_seen"), Count("requests_held"), Count("hold_ms"), Number("finish_ms"));
+        Number("dom_content_loaded_ms"), Number("load_ms"), Count("page_requests"), Count("requests_seen"), Count("requests_held"), Count("hold_ms"), Number("finish_ms"), field("viewport"));
 });
 
 static IEnumerable<Request> ReadRequests(string path) => ReadTsv(path).Where(field => field("before_load") == "true").Select(field =>
@@ -121,6 +121,9 @@ static IEnumerable<Request> ReadRequests(string path) => ReadTsv(path).Where(fie
 
 void PrintTables(List<Row> rows, bool perRun)
 {
+    Console.WriteLine("viewport, innerWidth x innerHeight (rows): " + string.Join(", ", rows.GroupBy(row => (row.Library, Viewport: row.Viewport == "" ? "not recorded" : row.Viewport))
+        .Select(group => $"{group.Key.Library} {group.Key.Viewport} ({group.Count()})")));
+    Console.WriteLine();
     foreach (var group in rows.GroupBy(row => (row.Scenario, row.Site)))
     {
         var methods = group.Select(row => Method(row.Variant)).Distinct().ToList();
@@ -136,7 +139,7 @@ void PrintTables(List<Row> rows, bool perRun)
         if (group.Any(row => !double.IsNaN(row.Finish)))
         {
             Console.WriteLine("finish ms, from the same origin as loadEventEnd to the feature's work done (WorkTest: the last handler for a request started before the load event");
-            Console.WriteLine("returned; WaitTest: the test's code has the response): median [min-max] (loads), then median minus that library's LogTest.Baseline load median on this site");
+            Console.WriteLine("returned; WaitTest: the test's code has the response; MockTest: the stub's responseEnd in the page): median [min-max] (loads), then median minus that library's LogTest.Baseline load median on this site");
             PrintTimes(row => row.Finish);
         }
 
@@ -219,6 +222,6 @@ static double Median(IEnumerable<double> values)
     return sorted.Count % 2 == 1 ? sorted[sorted.Count / 2] : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2;
 }
 
-record Row(string Run, string Library, string Scenario, string Variant, string Site, double DomContentLoaded, double Load, double Page, double Seen, double Held, double HoldMs, double Finish);
+record Row(string Run, string Library, string Scenario, string Variant, string Site, double DomContentLoaded, double Load, double Page, double Seen, double Held, double HoldMs, double Finish, string Viewport);
 
 record Request(string Load, string Library, string Test, string Site, string Source, string Url, string Blocked);

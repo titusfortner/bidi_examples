@@ -5,8 +5,8 @@ using WebDriverBiDi.Network;
 
 namespace DramaturgeExamples.Benchmark;
 
-// Requests the route's condition rejects are continued by Dramaturge and never reach the handler, so the
-// condition logs every request the browser held. No Predicate test: a predicate route is the Universal test.
+// The route's condition logs every request the browser held: requests it rejects never reach the handler.
+// No Predicate test: a route's condition always runs in the client, so a predicate route is the Universal test.
 [TestClass]
 [BenchmarkOnly]
 public class HeadersTest : NewBrowserPageTest
@@ -25,6 +25,7 @@ public class HeadersTest : NewBrowserPageTest
                 loadEventEnd: timing.loadEventEnd,
                 timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                viewport: innerWidth + 'x' + innerHeight,
                 requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }

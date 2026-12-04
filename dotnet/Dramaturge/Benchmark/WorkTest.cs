@@ -22,6 +22,7 @@ public class WorkTest : NewBrowserPageTest
                 loadEventEnd: timing.loadEventEnd,
                 timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                viewport: innerWidth + 'x' + innerHeight,
                 requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }
@@ -31,6 +32,12 @@ public class WorkTest : NewBrowserPageTest
     [DataRow("https://en.wikipedia.org/wiki/Moon", "blocking")]
     [DataRow("https://en.wikipedia.org/wiki/Moon", "awaited")]
     [DataRow("https://en.wikipedia.org/wiki/Moon", "command")]
+    [DataRow("https://www.foxnews.com/", "blocking")]
+    [DataRow("https://www.foxnews.com/", "awaited")]
+    [DataRow("https://www.foxnews.com/", "command")]
+    [DataRow("https://github.com/SeleniumHQ/selenium", "blocking")]
+    [DataRow("https://github.com/SeleniumHQ/selenium", "awaited")]
+    [DataRow("https://github.com/SeleniumHQ/selenium", "command")]
     public async Task Intercept(string site, string work)
     {
         ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)> log = new();

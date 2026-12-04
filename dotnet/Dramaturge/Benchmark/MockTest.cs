@@ -5,8 +5,8 @@ using WebDriverBiDi.Network;
 
 namespace DramaturgeExamples.Benchmark;
 
-// Requests the route's condition rejects are continued by Dramaturge and never reach the handler, so the
-// condition logs every request the browser held. No Predicate test: a predicate route is the Universal test.
+// The route's condition logs every request the browser held: requests it rejects never reach the handler.
+// No Predicate test: a route's condition always runs in the client, so a predicate route is the Universal test.
 [TestClass]
 [BenchmarkOnly]
 public class MockTest : NewBrowserPageTest
@@ -25,17 +25,24 @@ public class MockTest : NewBrowserPageTest
                 loadEventEnd: timing.loadEventEnd,
                 timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                viewport: innerWidth + 'x' + innerHeight,
                 requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }
         """;
 
+    // Waits for the list and returns when the fruits response reached the page, on the page's clock: the list may already
+    // be there when this runs, so the time it is first seen would measure the test, not the stub.
     private const string ReadFruits = """
         async () => {
-            for (let tries = 0; tries < 200 && document.querySelectorAll('li').length === 0; tries++) {
+            const delivered = () => performance.getEntriesByName('https://demo.playwright.dev/api-mocking/api/v1/fruits')[0];
+            for (let tries = 0; tries < 200 && (document.querySelectorAll('li').length === 0 || !delivered()); tries++) {
                 await new Promise(resolve => setTimeout(resolve, 50));
             }
-            return JSON.stringify([...document.querySelectorAll('li')].map(item => item.textContent));
+            return JSON.stringify({
+                fruits: [...document.querySelectorAll('li')].map(item => item.textContent),
+                delivered: delivered() ? performance.timeOrigin + delivered().responseEnd : null,
+            });
         }
         """;
 
@@ -70,11 +77,12 @@ public class MockTest : NewBrowserPageTest
 
         await Page.NavigateAsync(site);
         string page = await Page.EvaluateAsync<string>(ReadPage);
-        string[] fruits = JsonSerializer.Deserialize<string[]>(await Page.EvaluateAsync<string>(ReadFruits))!;
+        Shown shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
         Assert.IsEmpty(errors);
-        CollectionAssert.Contains(fruits, "Benchmark Fruit");
-        BenchmarkRow.Append(TestContext, site, page, log, holds);
+        CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
+        Assert.IsNotNull(shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
     }
 
     [TestMethod]
@@ -104,10 +112,13 @@ public class MockTest : NewBrowserPageTest
 
         await Page.NavigateAsync(site);
         string page = await Page.EvaluateAsync<string>(ReadPage);
-        string[] fruits = JsonSerializer.Deserialize<string[]>(await Page.EvaluateAsync<string>(ReadFruits))!;
+        Shown shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
         Assert.IsEmpty(errors);
-        CollectionAssert.Contains(fruits, "Benchmark Fruit");
-        BenchmarkRow.Append(TestContext, site, page, log, holds);
+        CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
+        Assert.IsNotNull(shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
     }
+
+    private sealed record Shown(string[] Fruits, double? Delivered);
 }

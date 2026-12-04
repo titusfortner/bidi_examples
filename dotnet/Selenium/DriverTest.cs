@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using OpenQA.Selenium;
+using OpenQA.Selenium.BiDi;
+using OpenQA.Selenium.BiDi.BrowsingContext;
 using OpenQA.Selenium.Chrome;
 using OpenQA.Selenium.Edge;
 using OpenQA.Selenium.Firefox;
@@ -18,7 +20,7 @@ public abstract class DriverTest
     public TestContext TestContext { get; set; } = null!;
 
     [TestInitialize]
-    public void StartDriver()
+    public async Task StartDriver()
     {
         var headless = Environment.GetEnvironmentVariable("HEADED") is null;
 
@@ -41,6 +43,11 @@ public abstract class DriverTest
                 Driver = new ChromeDriver(chrome);
                 break;
         }
+
+        // Playwright's default viewport, so a page lays out and loads the same in all three projects.
+        await using var bidi = await Driver.AsBiDiAsync();
+        var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
+        await context.SetViewportAsync(new() { Viewport = new Viewport(1280, 720) });
     }
 
     [TestCleanup]
@@ -81,7 +88,7 @@ public sealed class BenchmarkOnlyAttribute : ConditionBaseAttribute
 
 public static class BenchmarkRow
 {
-    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms";
+    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport";
 
     public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator\tstarted_ms\tbefore_load\tfinished_ms";
 
@@ -118,6 +125,7 @@ public static class BenchmarkRow
             pageRequests.Count.ToString(CultureInfo.InvariantCulture),
             handler.Count.ToString(CultureInfo.InvariantCulture),
             finished is double time ? (time - timeOrigin).ToString("F1", CultureInfo.InvariantCulture) : "",
+            (string?)page["viewport"] ?? "",
         ];
         if (!File.Exists(path)) File.AppendAllText(path, Header + "\n");
         File.AppendAllText(path, string.Join('\t', fields) + "\n");

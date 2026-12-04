@@ -23,17 +23,24 @@ public class MockTest : BrowserTest
                 loadEventEnd: timing.loadEventEnd,
                 timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                viewport: innerWidth + 'x' + innerHeight,
                 requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }
         """;
 
+    // Waits for the list and returns when the fruits response reached the page, on the page's clock: the list may already
+    // be there when this runs, so the time it is first seen would measure the test, not the stub.
     private const string ReadFruits = """
         async () => {
-            for (let tries = 0; tries < 200 && document.querySelectorAll('li').length === 0; tries++) {
+            const delivered = () => performance.getEntriesByName('https://demo.playwright.dev/api-mocking/api/v1/fruits')[0];
+            for (let tries = 0; tries < 200 && (document.querySelectorAll('li').length === 0 || !delivered()); tries++) {
                 await new Promise(resolve => setTimeout(resolve, 50));
             }
-            return JSON.stringify([...document.querySelectorAll('li')].map(item => item.textContent));
+            return JSON.stringify({
+                fruits: [...document.querySelectorAll('li')].map(item => item.textContent),
+                delivered: delivered() ? performance.timeOrigin + delivered().responseEnd : null,
+            });
         }
         """;
 
@@ -73,11 +80,12 @@ public class MockTest : BrowserTest
 
         await Page.GotoAsync(site);
         var page = await Page.EvaluateAsync<string>(ReadPage);
-        var fruits = JsonSerializer.Deserialize<string[]>(await Page.EvaluateAsync<string>(ReadFruits))!;
+        var shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
         Assert.IsEmpty(errors);
-        CollectionAssert.Contains(fruits, "Benchmark Fruit");
-        BenchmarkRow.Append(TestContext, site, page, log, holds);
+        CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
+        Assert.IsNotNull(shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
     }
 
     [TestMethod]
@@ -108,11 +116,12 @@ public class MockTest : BrowserTest
 
         await Page.GotoAsync(site);
         var page = await Page.EvaluateAsync<string>(ReadPage);
-        var fruits = JsonSerializer.Deserialize<string[]>(await Page.EvaluateAsync<string>(ReadFruits))!;
+        var shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
         Assert.IsEmpty(errors);
-        CollectionAssert.Contains(fruits, "Benchmark Fruit");
-        BenchmarkRow.Append(TestContext, site, page, log, holds);
+        CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
+        Assert.IsNotNull(shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
     }
 
     [TestMethod]
@@ -144,10 +153,13 @@ public class MockTest : BrowserTest
 
         await Page.GotoAsync(site);
         var page = await Page.EvaluateAsync<string>(ReadPage);
-        var fruits = JsonSerializer.Deserialize<string[]>(await Page.EvaluateAsync<string>(ReadFruits))!;
+        var shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
         Assert.IsEmpty(errors);
-        CollectionAssert.Contains(fruits, "Benchmark Fruit");
-        BenchmarkRow.Append(TestContext, site, page, log, holds);
+        CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
+        Assert.IsNotNull(shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
     }
+
+    private sealed record Shown(string[] Fruits, double? Delivered);
 }
