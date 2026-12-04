@@ -41,7 +41,7 @@ public class WaitTest : DriverTest
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
         await using var responses = await bidi.Network.ResponseCompleted.StreamAsync();
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         var response = await responses.ReadAllAsync()
             .FirstAsync(e => e.Request.Url == url)
             .AsTask().WaitAsync(TimeSpan.FromSeconds(10));
@@ -82,7 +82,7 @@ public class WaitTest : DriverTest
             }
         });
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         var finished = await received.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 

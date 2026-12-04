@@ -50,9 +50,15 @@ public abstract class DriverTest
         await context.SetViewportAsync(new() { Viewport = new Viewport(1280, 720) });
     }
 
+    private CancellationTokenSource? navigation;
+
+    // The news page's load event can take longer than the 30 s BiDi command default, and a timed-out load writes no row.
+    protected CancellationToken NavigationTimeout => (navigation ??= new CancellationTokenSource(TimeSpan.FromMinutes(2))).Token;
+
     [TestCleanup]
     public void QuitDriver()
     {
+        navigation?.Dispose();
         Driver.Quit();
     }
 }

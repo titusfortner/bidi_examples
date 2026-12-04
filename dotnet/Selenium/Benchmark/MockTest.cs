@@ -85,7 +85,7 @@ public class MockTest : DriverTest
             }
         });
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
         var shown = JsonSerializer.Deserialize<Shown>((await context.Script.CallFunctionAsync<string>(ReadFruits, awaitPromise: true))!, JsonSerializerOptions.Web)!;
 
@@ -129,7 +129,7 @@ public class MockTest : DriverTest
             }
         });
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
         var shown = JsonSerializer.Deserialize<Shown>((await context.Script.CallFunctionAsync<string>(ReadFruits, awaitPromise: true))!, JsonSerializerOptions.Web)!;
 

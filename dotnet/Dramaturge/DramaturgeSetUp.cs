@@ -49,7 +49,8 @@ public abstract class NewBrowserPageTest
     [TestInitialize]
     public async Task StartBrowserAsync()
     {
-        group = await BrowserGroup.LaunchAsync(BrowserFromEnvironment.CreateLauncher());
+        // The news page's load event can take longer than the 30 s default, and a timed-out load writes no row.
+        group = await BrowserGroup.LaunchAsync(BrowserFromEnvironment.CreateLauncher(), new DramaturgeOptions { NavigationTimeout = TimeSpan.FromMinutes(2) });
         Browser = await group.CreateBrowserAsync(new BrowserOptions { Viewport = new() { Width = 1280, Height = 720 } });
         Page = await Browser.NewPageAsync();
     }

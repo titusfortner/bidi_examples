@@ -71,7 +71,7 @@ public class WorkTest : DriverTest
             }
         });
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
@@ -126,7 +126,7 @@ public class WorkTest : DriverTest
             }
         });
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 

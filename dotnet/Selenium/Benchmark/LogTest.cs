@@ -44,7 +44,7 @@ public class LogTest : DriverTest
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
         BenchmarkRow.Append(TestContext, site, page!, [], []);
@@ -63,7 +63,7 @@ public class LogTest : DriverTest
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
         await using var logger = await bidi.Network.ResponseCompleted.SubscribeAsync(e => log.Enqueue((e.Request.Method, e.Request.Url, (int)e.Response.Status, null, e.Timestamp.ToUnixTimeMilliseconds())));
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
         BenchmarkRow.Append(TestContext, site, page!, log, []);
@@ -99,7 +99,7 @@ public class LogTest : DriverTest
             }
         });
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
         Assert.IsEmpty(errors);

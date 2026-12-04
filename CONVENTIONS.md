@@ -170,7 +170,9 @@ document request.
   writes the row and the request lines, and the viewport. The viewport is set the way each library
   offers it: Playwright's context `ViewportSize`, Dramaturge's `BrowserOptions.Viewport` in
   `NewBrowserPageTest`, and in Selenium a BiDi `browsingContext.setViewport` when the driver starts,
-  which applies to the functional tests too.
+  which applies to the functional tests too. Each fixture also gives a navigation 2 minutes instead of
+  the libraries' 30 s default, because the news page's load event sometimes takes longer, and a load
+  that times out writes no row.
 - **Counts stop at the load event.** The load event is where `load_ms` ends, so the
   counts on a row are of requests that started before `loadEventEnd`. A handler's start time is an
   epoch time compared with the page's `timeOrigin` plus `loadEventEnd`: Selenium uses the event's

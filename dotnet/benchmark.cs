@@ -67,7 +67,12 @@ for (var round = 1; round <= rounds; round++)
         if (exitCode != 0)
         {
             failed = true;
-            foreach (var line in output.Split('\n').Where(line => line.Contains("Failed ") || line.Contains("Error Message") || line.Contains("Exception"))) Console.WriteLine("    " + line.Trim());
+            var lines = output.Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].Contains("Failed ") || lines[i].Contains("Exception")) Console.WriteLine("    " + lines[i].Trim());
+                if (lines[i].Contains("Error Message") && i + 1 < lines.Length) Console.WriteLine("    " + lines[++i].Trim());
+            }
         }
     }
     Console.WriteLine($"round {round}/{rounds} took {roundClock.Elapsed.TotalSeconds:F1} s");
