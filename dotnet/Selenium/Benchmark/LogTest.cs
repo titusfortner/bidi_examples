@@ -33,7 +33,11 @@ public class LogTest : DriverTest
         """;
 
     [TestMethod]
+    [DataRow("https://www.selenium.dev/documentation/webdriver/elements/locators/")]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
+    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://demo.playwright.dev/api-mocking/")]
     public async Task Baseline(string site)
     {
         await using var bidi = await Driver.AsBiDiAsync();
@@ -46,7 +50,11 @@ public class LogTest : DriverTest
     }
 
     [TestMethod]
+    [DataRow("https://www.selenium.dev/documentation/webdriver/elements/locators/")]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
+    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://demo.playwright.dev/api-mocking/")]
     public async Task Observe(string site)
     {
         await using var bidi = await Driver.AsBiDiAsync();
@@ -61,7 +69,11 @@ public class LogTest : DriverTest
     }
 
     [TestMethod]
+    [DataRow("https://www.selenium.dev/documentation/webdriver/elements/locators/")]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
+    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://demo.playwright.dev/api-mocking/")]
     public async Task Intercept(string site)
     {
         await using var bidi = await Driver.AsBiDiAsync();

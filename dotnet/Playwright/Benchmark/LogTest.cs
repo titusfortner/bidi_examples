@@ -27,7 +27,11 @@ public class LogTest : BrowserTest
         """;
 
     [TestMethod]
+    [DataRow("https://www.selenium.dev/documentation/webdriver/elements/locators/")]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
+    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://demo.playwright.dev/api-mocking/")]
     public async Task Baseline(string site)
     {
         await Page.GotoAsync(site);
@@ -37,7 +41,11 @@ public class LogTest : BrowserTest
     }
 
     [TestMethod]
+    [DataRow("https://www.selenium.dev/documentation/webdriver/elements/locators/")]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
+    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://demo.playwright.dev/api-mocking/")]
     public async Task Observe(string site)
     {
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
@@ -50,7 +58,11 @@ public class LogTest : BrowserTest
     }
 
     [TestMethod]
+    [DataRow("https://www.selenium.dev/documentation/webdriver/elements/locators/")]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
+    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://demo.playwright.dev/api-mocking/")]
     public async Task Intercept(string site)
     {
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
