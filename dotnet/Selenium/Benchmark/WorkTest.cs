@@ -1,0 +1,170 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using OpenQA.Selenium.BiDi;
+using OpenQA.Selenium.BiDi.BrowsingContext;
+using OpenQA.Selenium.BiDi.Network;
+
+namespace Selenium.Benchmark;
+
+// Classic navigation and scripts hang in Chrome while a request is intercepted (SeleniumHQ/selenium#17373),
+// so every test here navigates, reads the page and runs its command through the BiDi browsing context.
+[TestClass]
+[DoNotParallelize]
+[BenchmarkOnly]
+public class WorkTest : DriverTest
+{
+    private const string ReadPage = """
+        async () => {
+            let timing = performance.getEntriesByType('navigation')[0];
+            while (!timing || timing.loadEventEnd === 0) {
+                await new Promise(resolve => setTimeout(resolve, 50));
+                timing = performance.getEntriesByType('navigation')[0];
+            }
+            const brands = navigator.userAgentData ? (await navigator.userAgentData.getHighEntropyValues(['fullVersionList'])).fullVersionList : [];
+            const brand = brands.find(entry => !/Not|Chromium/.test(entry.brand)) ?? brands.find(entry => entry.brand === 'Chromium');
+            return JSON.stringify({
+                domContentLoadedEventEnd: timing.domContentLoadedEventEnd,
+                loadEventEnd: timing.loadEventEnd,
+                timeOrigin: performance.timeOrigin,
+                browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
+                requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
+            });
+        }
+        """;
+
+    [TestMethod]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "blocking")]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "awaited")]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "command")]
+    public async Task Observe(string site, string work)
+    {
+        await using var bidi = await Driver.AsBiDiAsync();
+        var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
+        var finished = new ConcurrentQueue<(string Url, double? Started, double Finished)>();
+        var errors = new ConcurrentQueue<Exception>();
+        var done = 0;
+        await using var file = TemporaryFile();
+        await using var handler = await bidi.Network.ResponseCompleted.SubscribeAsync(async e =>
+        {
+            double started = e.Timestamp.ToUnixTimeMilliseconds();
+            log.Enqueue((e.Request.Method, e.Request.Url, (int)e.Response.Status, null, started));
+            try
+            {
+                await DoAsync(work, file, e.Request.Url, () => context.Script.EvaluateAsync<string>("document.title", awaitPromise: false));
+                finished.Enqueue((e.Request.Url, started, Now()));
+            }
+            catch (Exception exception)
+            {
+                errors.Enqueue(exception);
+            }
+            finally
+            {
+                Interlocked.Increment(ref done);
+            }
+        });
+
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
+        var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
+
+        Assert.IsEmpty(errors);
+        var beforeLoad = BenchmarkRow.StartedBeforeLoad(page!);
+        var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
+        BenchmarkRow.Append(TestContext, site, page!, log, [], last, work, finished);
+    }
+
+    [TestMethod]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "blocking")]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "awaited")]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "command")]
+    public async Task Intercept(string site, string work)
+    {
+        await using var bidi = await Driver.AsBiDiAsync();
+        var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
+        var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
+        var finished = new ConcurrentQueue<(string Url, double? Started, double Finished)>();
+        var errors = new ConcurrentQueue<Exception>();
+        var done = 0;
+        await using var file = TemporaryFile();
+        await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent]);
+        await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
+        {
+            double started = e.Timestamp.ToUnixTimeMilliseconds();
+            log.Enqueue((e.Request.Method, e.Request.Url, null, e.IsBlocked, started));
+            var start = Stopwatch.GetTimestamp();
+            try
+            {
+                if (!e.IsBlocked) return;
+                // script.evaluate does not return while the document request is held, so that request gets no command.
+                await DoAsync(work, file, e.Request.Url, e.Request.Destination == "document" ? null : () => context.Script.EvaluateAsync<string>("document.title", awaitPromise: false));
+                await bidi.Network.ContinueRequestAsync(e.Request.Request);
+                holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
+                finished.Enqueue((e.Request.Url, started, Now()));
+            }
+            catch (Exception exception)
+            {
+                errors.Enqueue(exception);
+            }
+            finally
+            {
+                Interlocked.Increment(ref done);
+            }
+        });
+
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
+        await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
+        var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
+
+        Assert.IsEmpty(errors);
+        var beforeLoad = BenchmarkRow.StartedBeforeLoad(page!);
+        var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
+        BenchmarkRow.Append(TestContext, site, page!, log, holds, last, work, finished);
+    }
+
+    private static async Task DoAsync(string work, StreamWriter file, string url, Func<Task>? command)
+    {
+        switch (work)
+        {
+            case "blocking":
+                lock (file)
+                {
+                    file.WriteLine(url);
+                    file.Flush();
+                }
+                Thread.Sleep(20);
+                break;
+            case "awaited":
+                await Task.Delay(20);
+                break;
+            case "command" when command is not null:
+                await command();
+                break;
+        }
+    }
+
+    private static StreamWriter TemporaryFile() =>
+        new(new FileStream(Path.GetTempFileName(), FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.DeleteOnClose));
+
+    private static double Now() => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds;
+
+    // Waits until every handler called so far has returned and none has been called for a second.
+    private static async Task WaitForHandlersAsync(Func<int> called, Func<int> done)
+    {
+        var total = Stopwatch.StartNew();
+        var quiet = Stopwatch.StartNew();
+        var last = -1;
+        while (quiet.Elapsed < TimeSpan.FromSeconds(1))
+        {
+            if (total.Elapsed > TimeSpan.FromSeconds(60)) Assert.Fail($"handlers still running after 60 s: {done()} of {called()} returned");
+            var count = called();
+            if (count != last || done() < count)
+            {
+                last = count;
+                quiet.Restart();
+            }
+            await Task.Delay(50);
+        }
+    }
+}

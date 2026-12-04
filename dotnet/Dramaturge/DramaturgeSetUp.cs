@@ -76,29 +76,27 @@ public sealed class BenchmarkOnlyAttribute : ConditionBaseAttribute
 
 public static class BenchmarkRow
 {
-    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total";
+    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms";
 
-    public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator\tstarted_ms\tbefore_load";
+    public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator\tstarted_ms\tbefore_load\tfinished_ms";
 
     public static void Append(TestContext context, string site, string pageJson,
         IReadOnlyCollection<(string Method, string Url, int? Status, bool? Blocked, double? Started)> handler,
-        IReadOnlyCollection<(double Started, TimeSpan Hold)> holds)
+        IReadOnlyCollection<(double Started, TimeSpan Hold)> holds, double? finished = null, string? variant = null,
+        IReadOnlyCollection<(string Url, double? Started, double Finished)>? handled = null)
     {
         string path = Environment.GetEnvironmentVariable("BENCHMARK")!;
         JsonNode page = JsonNode.Parse(pageJson)!;
         string run = Environment.GetEnvironmentVariable("BENCHMARK_RUN") ?? "manual";
         string load = Guid.NewGuid().ToString("N")[..8];
-        string test = $"{context.FullyQualifiedTestClassName!.Split('.').Last()}.{context.TestName}";
+        string test = $"{context.FullyQualifiedTestClassName!.Split('.').Last()}.{context.TestName}{(variant is null ? "" : $"({variant})")}";
         double timeOrigin = (double)page["timeOrigin"]!;
         double loadEventEnd = (double)page["loadEventEnd"]!;
         List<(string Url, double Started, string Status, string Initiator)> pageRequests = page["requests"]!.AsArray()
             .Select(request => (Url: (string)request!["url"]!, Started: (double)request["startTime"]!, Status: request["status"]?.ToString() ?? "", Initiator: (string?)request["initiator"] ?? ""))
             .ToList();
-        HashSet<string> startedBeforeLoad = pageRequests.Where(request => request.Started < loadEventEnd).Select(request => request.Url).ToHashSet();
-        HashSet<string> startedAfterLoad = pageRequests.Where(request => request.Started >= loadEventEnd).Select(request => request.Url).ToHashSet();
-        bool? BeforeLoad(string url, double? started) => started is double time ? time - timeOrigin < loadEventEnd
-            : startedBeforeLoad.Contains(url) ? true : startedAfterLoad.Contains(url) ? false : null;
-        List<(string Method, string Url, int? Status, bool? Blocked, double? Started)> seen = handler.Where(request => BeforeLoad(request.Url, request.Started) == true).ToList();
+        Func<string, double?, bool?> beforeLoad = StartedBeforeLoad(pageJson);
+        List<(string Method, string Url, int? Status, bool? Blocked, double? Started)> seen = handler.Where(request => beforeLoad(request.Url, request.Started) == true).ToList();
         string[] fields =
         [
             run, load,
@@ -114,20 +112,43 @@ public static class BenchmarkRow
             holds.Where(hold => hold.Started - timeOrigin < loadEventEnd).Sum(hold => hold.Hold.TotalMilliseconds).ToString("F1", CultureInfo.InvariantCulture),
             pageRequests.Count.ToString(CultureInfo.InvariantCulture),
             handler.Count.ToString(CultureInfo.InvariantCulture),
+            finished is double time ? (time - timeOrigin).ToString("F1", CultureInfo.InvariantCulture) : "",
         ];
         if (!File.Exists(path)) File.AppendAllText(path, Header + "\n");
         File.AppendAllText(path, string.Join('\t', fields) + "\n");
 
-        string Line(string source, string method, string url, string status, string blocked, string initiator, double? started, bool? beforeLoad) =>
+        string Line(string source, string method, string url, string status, string blocked, string initiator, double? started, bool? beforeLoad, double? handlerFinished = null) =>
             string.Join('\t', run, load, "Dramaturge", test, site, source, method, url, status, blocked, initiator,
-                started?.ToString("F1", CultureInfo.InvariantCulture) ?? "", beforeLoad?.ToString().ToLowerInvariant() ?? "");
+                started?.ToString("F1", CultureInfo.InvariantCulture) ?? "", beforeLoad?.ToString().ToLowerInvariant() ?? "",
+                handlerFinished?.ToString("F1", CultureInfo.InvariantCulture) ?? "");
+        List<(string Url, double? Started, double Finished)> unmatched = [.. handled ?? []];
+        double? HandlerFinished(string url, double? started)
+        {
+            int index = unmatched.FindIndex(entry => entry.Url == url && entry.Started == started);
+            if (index < 0) return null;
+            double entryFinished = unmatched[index].Finished;
+            unmatched.RemoveAt(index);
+            return entryFinished - timeOrigin;
+        }
         List<string> lines = handler
             .Select(request => Line("handler", request.Method, request.Url, request.Status?.ToString(CultureInfo.InvariantCulture) ?? "", request.Blocked?.ToString().ToLowerInvariant() ?? "", "",
-                request.Started - timeOrigin, BeforeLoad(request.Url, request.Started)))
+                request.Started - timeOrigin, beforeLoad(request.Url, request.Started), HandlerFinished(request.Url, request.Started)))
             .Concat(pageRequests.Select(request => Line("page", "", request.Url, request.Status, "", request.Initiator, request.Started, request.Started < loadEventEnd)))
             .ToList();
         string requestsPath = Path.ChangeExtension(path, ".requests.tsv");
         if (!File.Exists(requestsPath)) File.AppendAllText(requestsPath, RequestsHeader + "\n");
         File.AppendAllLines(requestsPath, lines);
+    }
+
+    public static Func<string, double?, bool?> StartedBeforeLoad(string pageJson)
+    {
+        JsonNode page = JsonNode.Parse(pageJson)!;
+        double timeOrigin = (double)page["timeOrigin"]!;
+        double loadEventEnd = (double)page["loadEventEnd"]!;
+        List<(string Url, double Started)> requests = page["requests"]!.AsArray().Select(request => (Url: (string)request!["url"]!, Started: (double)request["startTime"]!)).ToList();
+        HashSet<string> startedBeforeLoad = requests.Where(request => request.Started < loadEventEnd).Select(request => request.Url).ToHashSet();
+        HashSet<string> startedAfterLoad = requests.Where(request => request.Started >= loadEventEnd).Select(request => request.Url).ToHashSet();
+        return (url, started) => started is double time ? time - timeOrigin < loadEventEnd
+            : startedBeforeLoad.Contains(url) ? true : startedAfterLoad.Contains(url) ? false : null;
     }
 }

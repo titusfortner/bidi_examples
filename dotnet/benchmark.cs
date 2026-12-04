@@ -1,5 +1,5 @@
 // Runs the Benchmark/ tests of the three .NET projects round by round and prints the comparison.
-//   dotnet run benchmark.cs -- [rounds] [site or scenario] [--data <dir>]
+//   dotnet run benchmark.cs -- [rounds] [site or scenario ...] [--data <dir>]
 //   dotnet run benchmark.cs -- <data dir>      prints every run in that directory, one line per run
 using System.Diagnostics;
 using System.Globalization;
@@ -13,7 +13,8 @@ using System.Globalization;
 var libraries = projects.Select(project => project.Library).ToArray();
 
 var rounds = 5;
-string? only = null;
+var scenarios = new List<string>();
+var sites = new List<string>();
 string? report = null;
 var data = Path.Combine("..", ".local", "research", "network-handler-perf-data");
 for (var i = 0; i < args.Length; i++)
@@ -21,7 +22,8 @@ for (var i = 0; i < args.Length; i++)
     if (args[i] == "--data") data = args[++i];
     else if (int.TryParse(args[i], out var count)) rounds = count;
     else if (Directory.Exists(args[i])) report = args[i];
-    else only = args[i];
+    else if (args[i].Contains('.') || args[i].Contains('/')) sites.Add(args[i]);
+    else scenarios.Add(args[i]);
 }
 
 if (report is not null)
@@ -35,12 +37,11 @@ if (report is not null)
 Directory.CreateDirectory(data);
 var run = $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{rounds}r";
 var file = Path.GetFullPath(Path.Combine(data, run + ".tsv"));
-var filter = "FullyQualifiedName~.Benchmark." + only switch
+var filter = string.Join('&', new[]
 {
-    null => "",
-    _ when only.Contains('.') || only.Contains('/') => "&Name~" + EscapeFilter(only),
-    _ => EscapeFilter(only),
-};
+    scenarios.Count == 0 ? "FullyQualifiedName~.Benchmark." : Any(scenarios.Select(scenario => "FullyQualifiedName~.Benchmark." + EscapeFilter(scenario))),
+    sites.Count == 0 ? "" : Any(sites.Select(site => "Name~" + EscapeFilter(site))),
+}.Where(part => part != ""));
 
 foreach (var (library, project) in projects)
 {
@@ -90,6 +91,8 @@ return failed ? 1 : 0;
     return (process.ExitCode, output + error.Result);
 }
 
+static string Any(IEnumerable<string> conditions) => conditions.Count() == 1 ? conditions.Single() : $"({string.Join('|', conditions)})";
+
 static string EscapeFilter(string value) =>
     string.Concat(value.Select(character => @"\()&|=!~,".Contains(character) ? $@"\{character}" : character.ToString()));
 
@@ -108,9 +111,9 @@ static IEnumerable<Row> ReadRows(string path) => ReadTsv(path).Select(field =>
 {
     double Number(string name) => double.TryParse(field(name), CultureInfo.InvariantCulture, out var value) ? value : double.NaN;
     double Count(string name) => field("page_requests_total") == "" ? double.NaN : Number(name);
-    var test = field("test").Split('.');
+    var test = field("test").Split('.', 2);
     return new Row(field("run"), field("library"), test[0], test[1], field("site"),
-        Number("dom_content_loaded_ms"), Number("load_ms"), Count("page_requests"), Count("requests_seen"), Count("requests_held"), Count("hold_ms"));
+        Number("dom_content_loaded_ms"), Number("load_ms"), Count("page_requests"), Count("requests_seen"), Count("requests_held"), Count("hold_ms"), Number("finish_ms"));
 });
 
 static IEnumerable<Request> ReadRequests(string path) => ReadTsv(path).Where(field => field("before_load") == "true").Select(field =>
@@ -120,25 +123,21 @@ void PrintTables(List<Row> rows, bool perRun)
 {
     foreach (var group in rows.GroupBy(row => (row.Scenario, row.Site)))
     {
-        var variants = group.Select(row => row.Variant).Distinct().OrderBy(variant => variant == "Baseline" ? 0 : 1).ToList();
+        var methods = group.Select(row => Method(row.Variant)).Distinct().ToList();
+        var variants = group.Select(row => row.Variant).Distinct()
+            .OrderBy(variant => variant == "Baseline" ? 0 : 1).ThenBy(variant => methods.IndexOf(Method(variant))).ThenBy(variant => variant, StringComparer.Ordinal).ToList();
         List<string?> runs = perRun ? [.. group.Select(row => row.Run).Distinct().Order()] : [null];
         var lines = variants.SelectMany(variant => runs.Select(run => (Variant: variant, Run: run))).ToList();
-        var label = perRun ? 38 : 12;
+        var label = lines.Max(line => $"{line.Variant} {line.Run}".Trim().Length) + 2;
 
         Console.WriteLine($"{group.Key.Scenario} on {group.Key.Site}");
-        Console.WriteLine("loadEventEnd ms: median [min-max] (loads), then median minus that library's own Baseline median on this site");
-        Console.WriteLine("variant".PadRight(label) + string.Concat(libraries.Select(library => library.PadRight(32))));
-        foreach (var (variant, run) in lines)
+        Console.WriteLine("loadEventEnd ms: median [min-max] (loads), then median minus that library's LogTest.Baseline load median on this site");
+        PrintTimes(row => row.Load);
+        if (group.Any(row => !double.IsNaN(row.Finish)))
         {
-            var cells = libraries.Select(library =>
-            {
-                var loads = Select(rows, group.Key.Site, library, run, group.Key.Scenario, variant).Select(row => row.Load).ToList();
-                if (loads.Count == 0) return "-".PadRight(32);
-                var baseline = Select(rows, group.Key.Site, library, run, "LogTest", "Baseline").Select(row => row.Load).ToList();
-                var difference = baseline.Count == 0 ? "" : $"{Median(loads) - Median(baseline),+6:+0;-0;0}";
-                return $"{Median(loads),5:F0} [{loads.Min():F0}-{loads.Max():F0}] ({loads.Count}) {difference}".PadRight(32);
-            });
-            Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
+            Console.WriteLine("finish ms, from the same origin as loadEventEnd to the feature's work done (WorkTest: the last handler for a request started before the load event");
+            Console.WriteLine("returned; WaitTest: the test's code has the response): median [min-max] (loads), then median minus that library's LogTest.Baseline load median on this site");
+            PrintTimes(row => row.Finish);
         }
 
         Console.WriteLine("requests started before the load event: page's list / handler's list / held / total hold ms, medians");
@@ -153,6 +152,23 @@ void PrintTables(List<Row> rows, bool perRun)
             Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
         }
         Console.WriteLine();
+
+        void PrintTimes(Func<Row, double> time)
+        {
+            Console.WriteLine("variant".PadRight(label) + string.Concat(libraries.Select(library => library.PadRight(32))));
+            foreach (var (variant, run) in lines)
+            {
+                var cells = libraries.Select(library =>
+                {
+                    var loads = Select(rows, group.Key.Site, library, run, group.Key.Scenario, variant).Select(time).Where(value => !double.IsNaN(value)).ToList();
+                    if (loads.Count == 0) return "-".PadRight(32);
+                    var baseline = Select(rows, group.Key.Site, library, run, "LogTest", "Baseline").Select(row => row.Load).ToList();
+                    var difference = baseline.Count == 0 ? "" : $"{Median(loads) - Median(baseline),+6:+0;-0;0}";
+                    return $"{Median(loads),5:F0} [{loads.Min():F0}-{loads.Max():F0}] ({loads.Count}) {difference}".PadRight(32);
+                });
+                Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
+            }
+        }
     }
 }
 
@@ -192,6 +208,8 @@ void PrintRequestDifferences(List<Request> requests)
     }
 }
 
+static string Method(string variant) => variant.Split('(')[0];
+
 static IEnumerable<Row> Select(List<Row> rows, string site, string library, string? run, string scenario, string variant) =>
     rows.Where(row => row.Site == site && row.Library == library && row.Scenario == scenario && row.Variant == variant && (run is null || row.Run == run));
 
@@ -201,6 +219,6 @@ static double Median(IEnumerable<double> values)
     return sorted.Count % 2 == 1 ? sorted[sorted.Count / 2] : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2;
 }
 
-record Row(string Run, string Library, string Scenario, string Variant, string Site, double DomContentLoaded, double Load, double Page, double Seen, double Held, double HoldMs);
+record Row(string Run, string Library, string Scenario, string Variant, string Site, double DomContentLoaded, double Load, double Page, double Seen, double Held, double HoldMs, double Finish);
 
 record Request(string Load, string Library, string Test, string Site, string Source, string Url, string Blocked);
