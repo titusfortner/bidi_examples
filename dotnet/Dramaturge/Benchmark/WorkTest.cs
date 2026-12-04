@@ -73,7 +73,7 @@ public class WorkTest : NewBrowserPageTest
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         string page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         Func<string, double?, bool?> beforeLoad = BenchmarkRow.StartedBeforeLoad(page);
         double? last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
         BenchmarkRow.Append(TestContext, site, page, log, holds, last, work, finished);

@@ -58,7 +58,7 @@ public class HeadersTest : BrowserTest
         await Page.GotoAsync(site);
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         BenchmarkRow.Append(TestContext, site, page, log, holds);
     }
 
@@ -93,7 +93,7 @@ public class HeadersTest : BrowserTest
         await Page.GotoAsync(site);
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         BenchmarkRow.Append(TestContext, site, page, log, holds);
     }
 
@@ -129,7 +129,7 @@ public class HeadersTest : BrowserTest
         await Page.GotoAsync(site);
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         BenchmarkRow.Append(TestContext, site, page, log, holds);
     }
 }

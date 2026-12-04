@@ -69,7 +69,7 @@ public class WorkTest : BrowserTest
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
         BenchmarkRow.Append(TestContext, site, page, log, [], last, work, finished);
@@ -123,7 +123,7 @@ public class WorkTest : BrowserTest
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
         BenchmarkRow.Append(TestContext, site, page, log, holds, last, work, finished);

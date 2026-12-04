@@ -82,7 +82,7 @@ public class MockTest : BrowserTest
         var page = await Page.EvaluateAsync<string>(ReadPage);
         var shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
         BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
@@ -118,7 +118,7 @@ public class MockTest : BrowserTest
         var page = await Page.EvaluateAsync<string>(ReadPage);
         var shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
         BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
@@ -155,7 +155,7 @@ public class MockTest : BrowserTest
         var page = await Page.EvaluateAsync<string>(ReadPage);
         var shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
         BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);

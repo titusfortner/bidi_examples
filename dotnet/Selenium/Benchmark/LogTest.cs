@@ -102,7 +102,7 @@ public class LogTest : DriverTest
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         BenchmarkRow.Append(TestContext, site, page!, log, holds);
     }
 }

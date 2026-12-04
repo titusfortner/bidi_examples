@@ -89,7 +89,7 @@ public class MockTest : DriverTest
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
         var shown = JsonSerializer.Deserialize<Shown>((await context.Script.CallFunctionAsync<string>(ReadFruits, awaitPromise: true))!, JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
         BenchmarkRow.Append(TestContext, site, page!, log, holds, shown.Delivered);
@@ -133,7 +133,7 @@ public class MockTest : DriverTest
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
         var shown = JsonSerializer.Deserialize<Shown>((await context.Script.CallFunctionAsync<string>(ReadFruits, awaitPromise: true))!, JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors);
+        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
         BenchmarkRow.Append(TestContext, site, page!, log, holds, shown.Delivered);
