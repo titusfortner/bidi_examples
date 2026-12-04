@@ -25,8 +25,9 @@ public class LogTest : DriverTest
             return JSON.stringify({
                 domContentLoadedEventEnd: timing.domContentLoadedEventEnd,
                 loadEventEnd: timing.loadEventEnd,
+                timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
-                requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, initiator: entry.initiatorType, status: entry.responseStatus })),
+                requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }
         """;
@@ -41,7 +42,7 @@ public class LogTest : DriverTest
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        BenchmarkRow.Append(TestContext, site, page!, [], TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page!, [], []);
     }
 
     [TestMethod]
@@ -50,13 +51,13 @@ public class LogTest : DriverTest
     {
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
-        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked)>();
-        await using var logger = await bidi.Network.ResponseCompleted.SubscribeAsync(e => log.Enqueue((e.Request.Method, e.Request.Url, (int)e.Response.Status, null)));
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
+        await using var logger = await bidi.Network.ResponseCompleted.SubscribeAsync(e => log.Enqueue((e.Request.Method, e.Request.Url, (int)e.Response.Status, null, e.Timestamp.ToUnixTimeMilliseconds())));
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete });
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        BenchmarkRow.Append(TestContext, site, page!, log, TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page!, log, []);
     }
 
     [TestMethod]
@@ -65,19 +66,19 @@ public class LogTest : DriverTest
     {
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
-        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked)>();
-        long holdTicks = 0;
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
+        var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
         var errors = new ConcurrentQueue<Exception>();
         await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent]);
         await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
         {
-            log.Enqueue((e.Request.Method, e.Request.Url, null, e.IsBlocked));
+            log.Enqueue((e.Request.Method, e.Request.Url, null, e.IsBlocked, e.Timestamp.ToUnixTimeMilliseconds()));
             if (!e.IsBlocked) return;
             var start = Stopwatch.GetTimestamp();
             try
             {
                 await bidi.Network.ContinueRequestAsync(e.Request.Request);
-                Interlocked.Add(ref holdTicks, Stopwatch.GetElapsedTime(start).Ticks);
+                holds.Enqueue((e.Timestamp.ToUnixTimeMilliseconds(), Stopwatch.GetElapsedTime(start)));
             }
             catch (Exception exception)
             {
@@ -89,6 +90,6 @@ public class LogTest : DriverTest
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
         Assert.IsEmpty(errors);
-        BenchmarkRow.Append(TestContext, site, page!, log, TimeSpan.FromTicks(holdTicks));
+        BenchmarkRow.Append(TestContext, site, page!, log, holds);
     }
 }

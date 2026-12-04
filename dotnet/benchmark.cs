@@ -107,12 +107,13 @@ static IEnumerable<Func<string, string>> ReadTsv(string path)
 static IEnumerable<Row> ReadRows(string path) => ReadTsv(path).Select(field =>
 {
     double Number(string name) => double.TryParse(field(name), CultureInfo.InvariantCulture, out var value) ? value : double.NaN;
+    double Count(string name) => field("page_requests_total") == "" ? double.NaN : Number(name);
     var test = field("test").Split('.');
     return new Row(field("run"), field("library"), test[0], test[1], field("site"),
-        Number("dom_content_loaded_ms"), Number("load_ms"), Number("page_requests"), Number("requests_seen"), Number("requests_held"), Number("hold_ms"));
+        Number("dom_content_loaded_ms"), Number("load_ms"), Count("page_requests"), Count("requests_seen"), Count("requests_held"), Count("hold_ms"));
 });
 
-static IEnumerable<Request> ReadRequests(string path) => ReadTsv(path).Select(field =>
+static IEnumerable<Request> ReadRequests(string path) => ReadTsv(path).Where(field => field("before_load") == "true").Select(field =>
     new Request(field("load"), field("library"), field("test"), field("site"), field("source"), field("url"), field("blocked")));
 
 void PrintTables(List<Row> rows, bool perRun)
@@ -140,14 +141,14 @@ void PrintTables(List<Row> rows, bool perRun)
             Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
         }
 
-        Console.WriteLine("page requests / requests seen / requests held / total hold ms, medians");
+        Console.WriteLine("requests started before the load event: page's list / handler's list / held / total hold ms, medians");
         foreach (var (variant, run) in lines)
         {
             var cells = libraries.Select(library =>
             {
                 var loads = Select(rows, group.Key.Site, library, run, group.Key.Scenario, variant).ToList();
-                return loads.Count == 0 ? "-".PadRight(32)
-                    : $"{(loads.Any(row => double.IsNaN(row.Page)) ? "-" : Median(loads.Select(row => row.Page)).ToString("F0")),3} /{Median(loads.Select(row => row.Seen)),3:F0} / {Median(loads.Select(row => row.Held)),3:F0} / {Median(loads.Select(row => row.HoldMs)),6:F1}".PadRight(32);
+                return loads.Count == 0 || loads.Any(row => double.IsNaN(row.Page)) ? "-".PadRight(32)
+                    : $"{Median(loads.Select(row => row.Page)),3:F0} / {Median(loads.Select(row => row.Seen)),3:F0} / {Median(loads.Select(row => row.Held)),3:F0} / {Median(loads.Select(row => row.HoldMs)),6:F1}".PadRight(32);
             });
             Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
         }
@@ -176,7 +177,7 @@ void PrintRequestDifferences(List<Request> requests)
         }
 
         var loadCounts = libraries.Select(library => $"{library} {loads.Count(load => load.First().Library == library)}");
-        Console.WriteLine($"{group.Key.Test} on {group.Key.Site}: URLs not in both the handler's list and the page's");
+        Console.WriteLine($"{group.Key.Test} on {group.Key.Site}: requests started before the load event, URLs not in both the handler's list and the page's");
         Console.WriteLine($"loads with the URL in the handler's list only (h), the page's only (p), seen but not blocked (u); loads: {string.Join(", ", loadCounts)}");
         Console.WriteLine(string.Concat(libraries.Select(library => library[..3].PadRight(8))) + "url");
         if (counts.Count == 0) Console.WriteLine("none");

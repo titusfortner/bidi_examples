@@ -128,10 +128,18 @@ out. Dramaturge's `PageTest` shares one browser process per invocation, so its b
   by the `BenchmarkOnly` attribute, so a plain `dotnet test` never loads a site for them. Selenium's
   benchmark classes are also `[DoNotParallelize]`, so one page loads at a time.
 - **Measurements stay in the test.** The handler records each request it is called for (method, URL,
-  status when it has one, and whether the browser held it) and times its own hold. The page timings,
-  the browser version and the page's own list of requests (its navigation entry and resource timing
-  entries) come from the script constant `ReadPage`, whose text is the same in every project. The
-  fixture file gains only the gate and `BenchmarkRow`, which writes the row and the request lines.
+  status when it has one, whether the browser held it, and when it started) and times each hold. The
+  page timings, the browser version and the page's own list of requests (its navigation entry and
+  resource timing entries, with their start times) come from the script constant `ReadPage`, whose
+  text is the same in every project. The fixture file gains only the gate and `BenchmarkRow`, which
+  writes the row and the request lines.
+- **Counts stop at the load event.** The load event is where every test's measurement ends, so the
+  counts on a row are of requests that started before `loadEventEnd`. A handler's start time is an
+  epoch time compared with the page's `timeOrigin` plus `loadEventEnd`: Selenium uses the event's
+  `Timestamp`, Dramaturge the request's `Timings.TimeOrigin` (route) or `StartedDateTime` (monitor),
+  and a Playwright route the client clock when it is called. Playwright's `Request.Timing.StartTime`
+  is a `float`, too coarse for an epoch time, so the `Page.Response` observer records none and its
+  requests are placed by finding their URL in the page's list.
 - **A row** is one tab-separated line, with a header line when the file is new:
 
   | Column | Value |
@@ -144,22 +152,26 @@ out. Dramaturge's `PageTest` shares one browser process per invocation, so its b
   | `test` | `LogTest.Intercept` |
   | `site` | the data row |
   | `dom_content_loaded_ms`, `load_ms` | `domContentLoadedEventEnd` and `loadEventEnd` from navigation timing |
-  | `page_requests` | entries in the page's own list when it was read |
-  | `requests_seen` | requests the handler was called for |
+  | `page_requests` | entries in the page's own list that started before the load event |
+  | `requests_seen` | requests the handler was called for that started before the load event |
   | `requests_held` | of those, requests the browser held for it |
-  | `hold_ms` | total time from the handler's start to its continue returning |
+  | `hold_ms` | total time from the handler's start to its continue returning, for those held requests |
+  | `page_requests_total`, `requests_seen_total` | the same two lists uncut, as they stood when the page was read |
 
 - **Request lines** go to a second file beside the first, its name ending `.requests.tsv` in place of
   `.tsv`: one line per request per load, with `run`, `load`, `library`, `test`, `site`, `source`
-  (`handler` or `page`), `method`, `url`, `status`, `blocked` (for intercepts) and `initiator` (for the
-  page's list).
+  (`handler` or `page`), `method`, `url`, `status`, `blocked` (for intercepts), `initiator` (for the
+  page's list), `started_ms` (from the page's time origin, on the same scale as `load_ms`) and
+  `before_load` (`true`, `false`, or empty when a request has no start time and its URL is not in the
+  page's list). Every request is listed, including those after the load event.
 - **The runner.** From `dotnet/`, `dotnet run benchmark.cs -- [rounds] [site or scenario]` builds the
   three projects and runs every benchmark test in all three, round by round (5 rounds unless given).
   Each run is one file in `.local/research/network-handler-perf-data/` (`--data` changes it), and the
   runner prints, per scenario and site, each variant's median, range and number of loads by library,
-  as a raw time and as the difference from that library's own `Baseline`. It then prints, per test and
-  site, the URLs that are in only one of the handler's list and the page's, or that the handler saw
-  but the browser did not hold, with the number of loads for each library.
+  as a raw time and as the difference from that library's own `Baseline`, and the request counts. It
+  then prints, per test and site, the URLs started before the load event that are in only one of the
+  handler's list and the page's, or that the handler saw but the browser did not hold, with the number
+  of loads for each library. Runs written before the counts were cut show `-` for them.
   `dotnet run benchmark.cs -- <data directory>` prints the same for every run in it, one line per run.
 
 ## Running

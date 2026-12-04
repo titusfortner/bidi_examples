@@ -76,18 +76,29 @@ public sealed class BenchmarkOnlyAttribute : ConditionBaseAttribute
 
 public static class BenchmarkRow
 {
-    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms";
+    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total";
 
-    public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator";
+    public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator\tstarted_ms\tbefore_load";
 
-    public static void Append(TestContext context, string site, string pageJson, IReadOnlyCollection<(string Method, string Url, int? Status, bool? Blocked)> handler, TimeSpan hold)
+    public static void Append(TestContext context, string site, string pageJson,
+        IReadOnlyCollection<(string Method, string Url, int? Status, bool? Blocked, double? Started)> handler,
+        IReadOnlyCollection<(double Started, TimeSpan Hold)> holds)
     {
         string path = Environment.GetEnvironmentVariable("BENCHMARK")!;
         JsonNode page = JsonNode.Parse(pageJson)!;
         string run = Environment.GetEnvironmentVariable("BENCHMARK_RUN") ?? "manual";
         string load = Guid.NewGuid().ToString("N")[..8];
         string test = $"{context.FullyQualifiedTestClassName!.Split('.').Last()}.{context.TestName}";
-        JsonArray pageRequests = page["requests"]!.AsArray();
+        double timeOrigin = (double)page["timeOrigin"]!;
+        double loadEventEnd = (double)page["loadEventEnd"]!;
+        List<(string Url, double Started, string Status, string Initiator)> pageRequests = page["requests"]!.AsArray()
+            .Select(request => (Url: (string)request!["url"]!, Started: (double)request["startTime"]!, Status: request["status"]?.ToString() ?? "", Initiator: (string?)request["initiator"] ?? ""))
+            .ToList();
+        HashSet<string> startedBeforeLoad = pageRequests.Where(request => request.Started < loadEventEnd).Select(request => request.Url).ToHashSet();
+        HashSet<string> startedAfterLoad = pageRequests.Where(request => request.Started >= loadEventEnd).Select(request => request.Url).ToHashSet();
+        bool? BeforeLoad(string url, double? started) => started is double time ? time - timeOrigin < loadEventEnd
+            : startedBeforeLoad.Contains(url) ? true : startedAfterLoad.Contains(url) ? false : null;
+        List<(string Method, string Url, int? Status, bool? Blocked, double? Started)> seen = handler.Where(request => BeforeLoad(request.Url, request.Started) == true).ToList();
         string[] fields =
         [
             run, load,
@@ -96,19 +107,26 @@ public static class BenchmarkRow
             Environment.GetEnvironmentVariable("BROWSER") ?? "chrome", (string)page["browserVersion"]!,
             test, site,
             ((double)page["domContentLoadedEventEnd"]!).ToString("F1", CultureInfo.InvariantCulture),
-            ((double)page["loadEventEnd"]!).ToString("F1", CultureInfo.InvariantCulture),
+            loadEventEnd.ToString("F1", CultureInfo.InvariantCulture),
+            pageRequests.Count(request => request.Started < loadEventEnd).ToString(CultureInfo.InvariantCulture),
+            seen.Count.ToString(CultureInfo.InvariantCulture),
+            seen.Count(request => request.Blocked == true).ToString(CultureInfo.InvariantCulture),
+            holds.Where(hold => hold.Started - timeOrigin < loadEventEnd).Sum(hold => hold.Hold.TotalMilliseconds).ToString("F1", CultureInfo.InvariantCulture),
             pageRequests.Count.ToString(CultureInfo.InvariantCulture),
             handler.Count.ToString(CultureInfo.InvariantCulture),
-            handler.Count(request => request.Blocked == true).ToString(CultureInfo.InvariantCulture),
-            hold.TotalMilliseconds.ToString("F1", CultureInfo.InvariantCulture),
         ];
         if (!File.Exists(path)) File.AppendAllText(path, Header + "\n");
         File.AppendAllText(path, string.Join('\t', fields) + "\n");
 
-        string requestsPath = Path.ChangeExtension(path, ".requests.tsv");
-        List<string> lines = handler.Select(request => string.Join('\t', run, load, "Dramaturge", test, site, "handler", request.Method, request.Url, request.Status?.ToString(CultureInfo.InvariantCulture) ?? "", request.Blocked?.ToString().ToLowerInvariant() ?? "", ""))
-            .Concat(pageRequests.Select(request => string.Join('\t', run, load, "Dramaturge", test, site, "page", "", (string)request!["url"]!, request["status"]?.ToString() ?? "", "", (string?)request["initiator"] ?? "")))
+        string Line(string source, string method, string url, string status, string blocked, string initiator, double? started, bool? beforeLoad) =>
+            string.Join('\t', run, load, "Dramaturge", test, site, source, method, url, status, blocked, initiator,
+                started?.ToString("F1", CultureInfo.InvariantCulture) ?? "", beforeLoad?.ToString().ToLowerInvariant() ?? "");
+        List<string> lines = handler
+            .Select(request => Line("handler", request.Method, request.Url, request.Status?.ToString(CultureInfo.InvariantCulture) ?? "", request.Blocked?.ToString().ToLowerInvariant() ?? "", "",
+                request.Started - timeOrigin, BeforeLoad(request.Url, request.Started)))
+            .Concat(pageRequests.Select(request => Line("page", "", request.Url, request.Status, "", request.Initiator, request.Started, request.Started < loadEventEnd)))
             .ToList();
+        string requestsPath = Path.ChangeExtension(path, ".requests.tsv");
         if (!File.Exists(requestsPath)) File.AppendAllText(requestsPath, RequestsHeader + "\n");
         File.AppendAllLines(requestsPath, lines);
     }

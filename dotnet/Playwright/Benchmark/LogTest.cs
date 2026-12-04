@@ -19,8 +19,9 @@ public class LogTest : BrowserTest
             return JSON.stringify({
                 domContentLoadedEventEnd: timing.domContentLoadedEventEnd,
                 loadEventEnd: timing.loadEventEnd,
+                timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
-                requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, initiator: entry.initiatorType, status: entry.responseStatus })),
+                requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }
         """;
@@ -32,37 +33,38 @@ public class LogTest : BrowserTest
         await Page.GotoAsync(site);
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        BenchmarkRow.Append(TestContext, site, page, [], TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page, [], []);
     }
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     public async Task Observe(string site)
     {
-        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked)>();
-        Page.Response += (_, response) => log.Enqueue((response.Request.Method, response.Url, response.Status, null));
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
+        Page.Response += (_, response) => log.Enqueue((response.Request.Method, response.Url, response.Status, null, null));
 
         await Page.GotoAsync(site);
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        BenchmarkRow.Append(TestContext, site, page, log, TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page, log, []);
     }
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     public async Task Intercept(string site)
     {
-        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked)>();
-        long holdTicks = 0;
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
+        var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
         var errors = new ConcurrentQueue<Exception>();
         await Page.RouteAsync("**/*", async route =>
         {
-            log.Enqueue((route.Request.Method, route.Request.Url, null, true));
+            var received = (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds;
+            log.Enqueue((route.Request.Method, route.Request.Url, null, true, received));
             var start = Stopwatch.GetTimestamp();
             try
             {
                 await route.ContinueAsync();
-                Interlocked.Add(ref holdTicks, Stopwatch.GetElapsedTime(start).Ticks);
+                holds.Enqueue((received, Stopwatch.GetElapsedTime(start)));
             }
             catch (Exception exception)
             {
@@ -74,6 +76,6 @@ public class LogTest : BrowserTest
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
         Assert.IsEmpty(errors);
-        BenchmarkRow.Append(TestContext, site, page, log, TimeSpan.FromTicks(holdTicks));
+        BenchmarkRow.Append(TestContext, site, page, log, holds);
     }
 }

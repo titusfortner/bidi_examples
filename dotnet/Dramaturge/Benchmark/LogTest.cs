@@ -20,8 +20,9 @@ public class LogTest : NewBrowserPageTest
             return JSON.stringify({
                 domContentLoadedEventEnd: timing.domContentLoadedEventEnd,
                 loadEventEnd: timing.loadEventEnd,
+                timeOrigin: performance.timeOrigin,
                 browserVersion: brand ? brand.version : navigator.userAgent.match(/Firefox\/(\S+)/)?.[1],
-                requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, initiator: entry.initiatorType, status: entry.responseStatus })),
+                requests: [timing, ...performance.getEntriesByType('resource')].map(entry => ({ url: entry.name, startTime: entry.startTime, initiator: entry.initiatorType, status: entry.responseStatus })),
             });
         }
         """;
@@ -33,7 +34,7 @@ public class LogTest : NewBrowserPageTest
         await Page.NavigateAsync(site);
         string page = await Page.EvaluateAsync<string>(ReadPage);
 
-        BenchmarkRow.Append(TestContext, site, page, [], TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page, [], []);
     }
 
     [TestMethod]
@@ -49,24 +50,24 @@ public class LogTest : NewBrowserPageTest
         string page = await Page.EvaluateAsync<string>(ReadPage);
         IReadOnlyList<NetworkRequest> log = await monitor.GetCapturedTrafficAsync(TimeSpan.Zero);
 
-        BenchmarkRow.Append(TestContext, site, page, [.. log.Select(request => (request.Method, request.Url, (int?)request.ResponseStatusCode, (bool?)null))], TimeSpan.Zero);
+        BenchmarkRow.Append(TestContext, site, page, [.. log.Select(request => (request.Method, request.Url, (int?)request.ResponseStatusCode, (bool?)null, (double?)(request.StartedDateTime - DateTime.UnixEpoch).TotalMilliseconds))], []);
     }
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     public async Task Intercept(string site)
     {
-        ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked)> log = new();
-        long holdTicks = 0;
+        ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)> log = new();
+        ConcurrentQueue<(double Started, TimeSpan Hold)> holds = new();
         ConcurrentQueue<Exception> errors = new();
         await Page.RouteAsync(_ => true, async route =>
         {
-            log.Enqueue((route.Request.Method, route.Request.Url, null, true));
+            log.Enqueue((route.Request.Method, route.Request.Url, null, true, route.Request.Timings.TimeOrigin));
             long start = Stopwatch.GetTimestamp();
             try
             {
                 await route.ContinueAsync();
-                Interlocked.Add(ref holdTicks, Stopwatch.GetElapsedTime(start).Ticks);
+                holds.Enqueue((route.Request.Timings.TimeOrigin, Stopwatch.GetElapsedTime(start)));
             }
             catch (Exception exception)
             {
@@ -78,6 +79,6 @@ public class LogTest : NewBrowserPageTest
         string page = await Page.EvaluateAsync<string>(ReadPage);
 
         Assert.IsEmpty(errors);
-        BenchmarkRow.Append(TestContext, site, page, log, TimeSpan.FromTicks(holdTicks));
+        BenchmarkRow.Append(TestContext, site, page, log, holds);
     }
 }
