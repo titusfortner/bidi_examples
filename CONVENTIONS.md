@@ -114,6 +114,42 @@ skipped test and no comment. The file is added when a record defines the API.
 
 Only the .NET Selenium project also shows what works today, as a live test above the expected block.
 
+## Benchmarks
+
+The three .NET projects also hold performance tests of the network features, in a `Benchmark/`
+directory beside the functional tests and on the same harness. A benchmark file is named for its
+scenario like any other file (`Benchmark/LogTest.cs`) and has the same name and tests in every project:
+one test per way of using the feature, and `Baseline`, which uses no network feature. Each test loads
+one page and writes one row. The site is a data row, with the URL written out.
+
+- **The gate.** `BENCHMARK` names the file rows are appended to. Unset, every benchmark test is skipped
+  by the `BenchmarkOnly` attribute, so a plain `dotnet test` never loads a site for them. Selenium's
+  benchmark classes are also `[DoNotParallelize]`, so one page loads at a time.
+- **Measurements stay in the test.** Request counts and hold time are taken inside the handler. The
+  page timings and the browser version come from the script constant `ReadTiming`, whose text is the
+  same in every project. The fixture file gains only the gate and `BenchmarkRow`, which writes the row.
+- **A row** is one tab-separated line, with a header line when the file is new:
+
+  | Column | Value |
+  |---|---|
+  | `run` | `BENCHMARK_RUN`, set by the runner, or `manual` |
+  | `time` | when the row was written, UTC |
+  | `library`, `library_version` | from the library's assembly |
+  | `browser`, `browser_version` | `BROWSER` or its default, and the version the page reports |
+  | `test` | `LogTest.Intercept` |
+  | `site` | the data row |
+  | `dom_content_loaded_ms`, `load_ms` | `domContentLoadedEventEnd` and `loadEventEnd` from navigation timing |
+  | `requests_seen` | requests the handler was called for |
+  | `requests_held` | of those, requests the browser held for it |
+  | `hold_ms` | total time from the handler's start to its continue returning |
+
+- **The runner.** From `dotnet/`, `dotnet run benchmark.cs -- [rounds] [site or scenario]` builds the
+  three projects and runs every benchmark test in all three, round by round (5 rounds unless given).
+  Each run is one file in `.local/research/network-handler-perf-data/` (`--data` changes it), and the
+  runner prints, per scenario and site, each variant's median, range and number of loads by library,
+  as a raw time and as the difference from that library's own `Baseline`.
+  `dotnet run benchmark.cs -- <data directory>` prints the same table with one line per run.
+
 ## Running
 
 Each project has a README with its own commands. For Python:
