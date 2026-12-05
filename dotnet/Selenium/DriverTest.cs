@@ -7,6 +7,7 @@ using OpenQA.Selenium.BiDi.BrowsingContext;
 using OpenQA.Selenium.Chrome;
 using OpenQA.Selenium.Edge;
 using OpenQA.Selenium.Firefox;
+using OpenQA.Selenium.Remote;
 
 [assembly: Parallelize(Workers = 4, Scope = ExecutionScope.MethodLevel)]
 
@@ -23,6 +24,7 @@ public abstract class DriverTest
     public async Task StartDriver()
     {
         var headless = Environment.GetEnvironmentVariable("HEADED") is null;
+        var grid = Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is { } url ? new Uri(url) : null;
 
         switch (Environment.GetEnvironmentVariable("BROWSER") ?? "chrome")
         {
@@ -30,17 +32,17 @@ public abstract class DriverTest
                 var firefox = new FirefoxOptions { UseWebSocketUrl = true };
                 if (headless) firefox.AddArgument("-headless");
                 firefox.SetPreference("devtools.jsonview.enabled", false);
-                Driver = new FirefoxDriver(firefox);
+                Driver = grid is null ? new FirefoxDriver(firefox) : new RemoteWebDriver(grid, firefox);
                 break;
             case "edge":
                 var edge = new EdgeOptions { UseWebSocketUrl = true };
                 if (headless) edge.AddArgument("--headless");
-                Driver = new EdgeDriver(edge);
+                Driver = grid is null ? new EdgeDriver(edge) : new RemoteWebDriver(grid, edge);
                 break;
             default:
                 var chrome = new ChromeOptions { UseWebSocketUrl = true };
                 if (headless) chrome.AddArgument("--headless");
-                Driver = new ChromeDriver(chrome);
+                Driver = grid is null ? new ChromeDriver(chrome) : new RemoteWebDriver(grid, chrome);
                 break;
         }
 
@@ -94,7 +96,7 @@ public sealed class BenchmarkOnlyAttribute : ConditionBaseAttribute
 
 public static class BenchmarkRow
 {
-    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport";
+    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport\tgrid";
 
     public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator\tstarted_ms\tbefore_load\tfinished_ms";
 
@@ -132,6 +134,7 @@ public static class BenchmarkRow
             handler.Count.ToString(CultureInfo.InvariantCulture),
             finished is double time ? (time - timeOrigin).ToString("F1", CultureInfo.InvariantCulture) : "",
             (string?)page["viewport"] ?? "",
+            Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is { } grid ? new Uri(grid).Authority : "",
         ];
         if (!File.Exists(path)) File.AppendAllText(path, Header + "\n");
         File.AppendAllText(path, string.Join('\t', fields) + "\n");

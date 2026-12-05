@@ -29,6 +29,11 @@ and nothing about network handling lives outside the test. A test should read to
 - **Browser.** The environment variable `BROWSER` picks it. Selenium takes `chrome` (the default),
   `firefox` or `edge`. Playwright takes `chromium` (the default), `firefox` or `webkit`.
 - **Headless.** Browsers run headless unless `HEADED` is set.
+- **Grid.** In the .NET projects, `SELENIUM_REMOTE_URL` set to a Selenium Grid's URL starts the browser
+  on the grid instead of on this machine. Selenium uses `RemoteWebDriver`, Dramaturge
+  `LaunchUsingRemoteGrid` (which takes headless and Firefox's preference as session capabilities, not
+  launch options), and Playwright reads the variable itself, for Chromium and Edge only, and connects
+  over the grid's CDP endpoint.
 - **A new browser for every test**, so nothing is cached between tests.
 - **Firefox starts with its JSON viewer off** (`devtools.jsonview.enabled` is false), so a JSON page's
   body text is the plain JSON in every browser.
@@ -210,6 +215,7 @@ document request.
   | `page_requests_total`, `requests_seen_total` | the same two lists uncut, as they stood when the page was read |
   | `finish_ms` | when the feature's work was done, from the page's time origin; empty for tests without a second finish line |
   | `viewport` | `innerWidth` x `innerHeight` as the page reports it |
+  | `grid` | host and port of `SELENIUM_REMOTE_URL`; empty when the library started the browser on this machine |
 
 - **Request lines** go to a second file beside the first, its name ending `.requests.tsv` in place of
   `.tsv`: one line per request per load, with `run`, `load`, `library`, `test`, `site`, `source`
@@ -230,6 +236,10 @@ document request.
   handler's list and the page's, or that the handler saw but the browser did not hold, with the number
   of loads for each library. Runs written before the counts were cut show `-` for them.
   `dotnet run benchmark.cs -- <data directory>` prints the same for every run in it, one line per run.
+  `--grid <url>` (or `SELENIUM_REMOTE_URL` already set) runs every test on that grid: the run's name ends
+  `-grid`, and the runner prints where the rows' browsers were started. The grid is started separately,
+  for example `java -jar selenium-server-<version>.jar standalone --host 127.0.0.1 --selenium-manager true`.
+  On a grid all three libraries drive the grid's Chrome, so Playwright does not use its bundled Chromium.
 
 ## Running
 

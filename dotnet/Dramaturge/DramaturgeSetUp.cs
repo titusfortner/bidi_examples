@@ -24,8 +24,31 @@ public class BrowserFromEnvironment : DramaturgeAssemblyFixture
     public static BrowserLauncherBuilder CreateLauncher()
     {
         BrowserKind browser = Enum.Parse<BrowserKind>(Environment.GetEnvironmentVariable("BROWSER") ?? "chrome", ignoreCase: true);
-        BrowserLauncherBuilder launcher = BrowserLauncher.Configure(browser)
-            .WithHeadlessOption(Environment.GetEnvironmentVariable("HEADED") is null);
+        var headless = Environment.GetEnvironmentVariable("HEADED") is null;
+        BrowserLauncherBuilder launcher = BrowserLauncher.Configure(browser);
+
+        if (Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is { } grid)
+        {
+            // A grid launcher rejects launch options; the browser's settings go in as session capabilities.
+            launcher.LaunchUsingRemoteGrid(new Uri(grid));
+            if (browser == BrowserKind.Firefox)
+            {
+                launcher.WithSessionCapability("moz:firefoxOptions", new Dictionary<string, object>
+                {
+                    ["args"] = headless ? new[] { "-headless" } : [],
+                    ["prefs"] = new Dictionary<string, object> { ["devtools.jsonview.enabled"] = false },
+                });
+            }
+            else if (headless)
+            {
+                launcher.WithSessionCapability(browser == BrowserKind.Edge ? "ms:edgeOptions" : "goog:chromeOptions",
+                    new Dictionary<string, object> { ["args"] = new[] { "--headless" } });
+            }
+
+            return launcher;
+        }
+
+        launcher.WithHeadlessOption(headless);
         if (browser == BrowserKind.Firefox)
         {
             launcher.WithBrowserOptions(new FirefoxLaunchOptions { Preferences = { ["devtools.jsonview.enabled"] = false } });
@@ -77,7 +100,7 @@ public sealed class BenchmarkOnlyAttribute : ConditionBaseAttribute
 
 public static class BenchmarkRow
 {
-    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport";
+    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport\tgrid";
 
     public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator\tstarted_ms\tbefore_load\tfinished_ms";
 
@@ -115,6 +138,7 @@ public static class BenchmarkRow
             handler.Count.ToString(CultureInfo.InvariantCulture),
             finished is double time ? (time - timeOrigin).ToString("F1", CultureInfo.InvariantCulture) : "",
             (string?)page["viewport"] ?? "",
+            Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is { } grid ? new Uri(grid).Authority : "",
         ];
         if (!File.Exists(path)) File.AppendAllText(path, Header + "\n");
         File.AppendAllText(path, string.Join('\t', fields) + "\n");

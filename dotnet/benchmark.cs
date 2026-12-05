@@ -1,5 +1,5 @@
 // Runs the Benchmark/ tests of the three .NET projects round by round and prints the comparison.
-//   dotnet run benchmark.cs -- [rounds] [site or scenario ...] [--data <dir>]
+//   dotnet run benchmark.cs -- [rounds] [site or scenario ...] [--data <dir>] [--grid <url>]
 //   dotnet run benchmark.cs -- <data dir>      prints every run in that directory, one line per run
 using System.Diagnostics;
 using System.Globalization;
@@ -16,10 +16,12 @@ var rounds = 5;
 var scenarios = new List<string>();
 var sites = new List<string>();
 string? report = null;
+string? grid = Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL");
 var data = Path.Combine("..", ".local", "research", "network-handler-perf-data");
 for (var i = 0; i < args.Length; i++)
 {
     if (args[i] == "--data") data = args[++i];
+    else if (args[i] == "--grid") grid = args[++i];
     else if (int.TryParse(args[i], out var count)) rounds = count;
     else if (Directory.Exists(args[i])) report = args[i];
     else if (args[i].Contains('.') || args[i].Contains('/')) sites.Add(args[i]);
@@ -35,7 +37,7 @@ if (report is not null)
 }
 
 Directory.CreateDirectory(data);
-var run = $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{rounds}r";
+var run = $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{rounds}r{(grid is null ? "" : "-grid")}";
 var file = Path.GetFullPath(Path.Combine(data, run + ".tsv"));
 var filter = string.Join('&', new[]
 {
@@ -52,7 +54,9 @@ foreach (var (library, project) in projects)
     }
 }
 
-Console.WriteLine($"run {run}: {rounds} rounds, filter {filter}, rows to {file}");
+var environment = new Dictionary<string, string> { ["BENCHMARK"] = file, ["BENCHMARK_RUN"] = run };
+if (grid is not null) environment["SELENIUM_REMOTE_URL"] = grid;
+Console.WriteLine($"run {run}: {rounds} rounds, filter {filter}, {(grid is null ? "local browsers" : $"grid {new Uri(grid).Authority}")}, rows to {file}");
 var failed = false;
 var runClock = Stopwatch.StartNew();
 for (var round = 1; round <= rounds; round++)
@@ -61,7 +65,7 @@ for (var round = 1; round <= rounds; round++)
     foreach (var (library, project) in projects)
     {
         var clock = Stopwatch.StartNew();
-        var (exitCode, output) = Dotnet($"test {project} --no-build --filter \"{filter}\"", new() { ["BENCHMARK"] = file, ["BENCHMARK_RUN"] = run });
+        var (exitCode, output) = Dotnet($"test {project} --no-build --filter \"{filter}\"", environment);
         var summary = output.Split('\n').LastOrDefault(line => line.Contains("Total:") || line.Contains("No test matches"))?.Trim() ?? "no summary";
         Console.WriteLine($"round {round}/{rounds} {library,-10} {clock.Elapsed.TotalSeconds,5:F1} s  {summary}");
         if (exitCode != 0)
@@ -119,7 +123,7 @@ static IEnumerable<Row> ReadRows(string path) => ReadTsv(path).Select(field =>
     double Count(string name) => field("page_requests_total") == "" ? double.NaN : Number(name);
     var test = field("test").Split('.', 2);
     return new Row(field("run"), field("library"), test[0], test[1], field("site"),
-        Number("dom_content_loaded_ms"), Number("load_ms"), Count("page_requests"), Count("requests_seen"), Count("requests_held"), Count("hold_ms"), Number("finish_ms"), field("viewport"));
+        Number("dom_content_loaded_ms"), Number("load_ms"), Count("page_requests"), Count("requests_seen"), Count("requests_held"), Count("hold_ms"), Number("finish_ms"), field("viewport"), field("grid"));
 });
 
 static IEnumerable<Request> ReadRequests(string path) => ReadTsv(path).Where(field => field("before_load") == "true").Select(field =>
@@ -129,6 +133,8 @@ void PrintTables(List<Row> rows, bool perRun)
 {
     Console.WriteLine("viewport, innerWidth x innerHeight (rows): " + string.Join(", ", rows.GroupBy(row => (row.Library, Viewport: row.Viewport == "" ? "not recorded" : row.Viewport))
         .Select(group => $"{group.Key.Library} {group.Key.Viewport} ({group.Count()})")));
+    Console.WriteLine("browsers started (rows): " + string.Join(", ", rows.GroupBy(row => row.Grid == "" ? "on this machine by the library" : $"by the grid at {row.Grid}")
+        .Select(group => $"{group.Key} ({group.Count()})")));
     Console.WriteLine();
     foreach (var group in rows.GroupBy(row => (row.Scenario, row.Site)))
     {
@@ -228,6 +234,6 @@ static double Median(IEnumerable<double> values)
     return sorted.Count % 2 == 1 ? sorted[sorted.Count / 2] : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2;
 }
 
-record Row(string Run, string Library, string Scenario, string Variant, string Site, double DomContentLoaded, double Load, double Page, double Seen, double Held, double HoldMs, double Finish, string Viewport);
+record Row(string Run, string Library, string Scenario, string Variant, string Site, double DomContentLoaded, double Load, double Page, double Seen, double Held, double HoldMs, double Finish, string Viewport, string Grid);
 
 record Request(string Load, string Library, string Test, string Site, string Source, string Url, string Blocked);
