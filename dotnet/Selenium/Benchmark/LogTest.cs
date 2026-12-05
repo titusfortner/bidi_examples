@@ -39,6 +39,12 @@ public class LogTest : DriverTest
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
     [DataRow("https://demo.playwright.dev/api-mocking/")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50")]
+    [DataRow("http://127.0.0.1:8740/control/burst/200")]
+    [DataRow("http://127.0.0.1:8740/control/chain/10")]
+    [DataRow("http://127.0.0.1:8740/control/chain/50")]
+    [DataRow("http://127.0.0.1:8740/control/chain/200")]
     public async Task Baseline(string site)
     {
         await using var bidi = await Driver.AsBiDiAsync();
@@ -56,6 +62,12 @@ public class LogTest : DriverTest
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
     [DataRow("https://demo.playwright.dev/api-mocking/")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50")]
+    [DataRow("http://127.0.0.1:8740/control/burst/200")]
+    [DataRow("http://127.0.0.1:8740/control/chain/10")]
+    [DataRow("http://127.0.0.1:8740/control/chain/50")]
+    [DataRow("http://127.0.0.1:8740/control/chain/200")]
     public async Task Observe(string site)
     {
         await using var bidi = await Driver.AsBiDiAsync();
@@ -75,6 +87,12 @@ public class LogTest : DriverTest
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
     [DataRow("https://demo.playwright.dev/api-mocking/")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50")]
+    [DataRow("http://127.0.0.1:8740/control/burst/200")]
+    [DataRow("http://127.0.0.1:8740/control/chain/10")]
+    [DataRow("http://127.0.0.1:8740/control/chain/50")]
+    [DataRow("http://127.0.0.1:8740/control/chain/200")]
     public async Task Intercept(string site)
     {
         await using var bidi = await Driver.AsBiDiAsync();

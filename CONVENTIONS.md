@@ -142,9 +142,19 @@ Where a library cannot do a test, the test is absent from that project:
 | `WaitTest` | wait for one response during the load: `Observe` with the library's own wait, or `Intercept` it in the response phase and let it through | Dramaturge `Intercept`: Dramaturge has no response-phase interception |
 | `WorkTest` | a handler doing work on every request, as each library dispatches it: `Observe` or `Intercept`, with the work as the variant | Dramaturge `Observe`: `Page` has no request event and `NetworkTrafficMonitor` has no per-request callback |
 
-`LogTest` runs on all five sites, `BlockTest` on the news page, `MockTest` and `WaitTest` on the demo
+`LogTest` runs on all five sites and on the control page, `BlockTest` on the news page, `MockTest` and `WaitTest` on the demo
 page, `HeadersTest` on the article and the demo page, and `WorkTest` on the article, the news page and
 the request burst page.
+
+**The control page** is served by the runner on this machine, at `http://127.0.0.1:8740/control/`, so
+that two loads are the same page and its own network time is near zero. It has two shapes, with the
+number of requests in the URL: `burst/{n}`, a document with `n` scripts in its HTML, which the browser
+requests together, and `chain/{n}`, a document with one script whose response adds the next, `n` in all,
+so they are requested one after another. Every request is same-origin, each script has its own URL, every
+response has `Cache-Control: no-store`, and the load event waits for all `n`. `?data={k}` adds `k` images
+with `data:` URLs, which Selenium and Dramaturge's monitor report to handlers and Playwright does not.
+`LogTest` loads both shapes at 10, 50 and 200. `dotnet run benchmark.cs -- --serve` serves it alone, for
+running a test by hand.
 
 `Narrow` is a different mechanism in each library: Selenium puts URL patterns on the intercept and
 Dramaturge a `filter:` on the route, so the browser stops only the matches, while Playwright's server
@@ -227,8 +237,8 @@ document request.
   test records it). Handler lines are in the order the handler was called. Every request is listed,
   including those after the load event.
 - **The runner.** From `dotnet/`, `dotnet run benchmark.cs -- [rounds] [site or scenario ...]` builds the
-  three projects and runs every benchmark test in all three, round by round (5 rounds unless given), or
-  only those of the scenarios and sites given.
+  three projects, serves the control page, and runs every benchmark test in all three, round by round
+  (5 rounds unless given), or only those of the scenarios and sites given (`control/` for the control page).
   Each run is one file in `.local/research/network-handler-perf-data/` (`--data` changes it), and the
   runner prints the viewports the rows report, then, per scenario and site, each variant's median, range and number of loads by library,
   as a raw time and as the difference from that library's `LogTest.Baseline` on that site in the same

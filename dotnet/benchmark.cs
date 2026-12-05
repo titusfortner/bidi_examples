@@ -2,6 +2,7 @@
 //   dotnet run benchmark.cs -- [rounds] [site or scenario ...] [--data <dir>] [--grid <url> | --latency <ms>[,<ms>...]]
 // --latency starts a Selenium Grid (the jar SELENIUM_SERVER_JAR names) behind Toxiproxy and runs every round at each round-trip latency.
 //   dotnet run benchmark.cs -- <data dir>      prints every run in that directory, one line per run
+//   dotnet run benchmark.cs -- --serve         serves only the control page, for running a test by hand
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -21,6 +22,7 @@ var rounds = 5;
 var scenarios = new List<string>();
 var sites = new List<string>();
 string? report = null;
+var serve = false;
 string? grid = Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL");
 int[] latencies = [];
 var data = Path.Combine("..", ".local", "research", "network-handler-perf-data");
@@ -29,6 +31,7 @@ for (var i = 0; i < args.Length; i++)
     if (args[i] == "--data") data = args[++i];
     else if (args[i] == "--grid") grid = args[++i];
     else if (args[i] == "--latency") latencies = [.. args[++i].Split(',').Select(int.Parse)];
+    else if (args[i] == "--serve") serve = true;
     else if (int.TryParse(args[i], out var count)) rounds = count;
     else if (Directory.Exists(args[i])) report = args[i];
     else if (args[i].Contains('.') || args[i].Contains('/')) sites.Add(args[i]);
@@ -41,6 +44,15 @@ if (report is not null)
     PrintTables(files.Where(path => !path.EndsWith(".requests.tsv")).SelectMany(ReadRows).ToList(), perRun: true);
     PrintRequestDifferences(files.Where(path => path.EndsWith(".requests.tsv")).SelectMany(ReadRequests).ToList());
     return 0;
+}
+
+const int controlPort = 8740;
+if (serve)
+{
+    using var page = ServeControlPage();
+    if (!page.IsListening) return 1;
+    Console.WriteLine($"control page at http://127.0.0.1:{controlPort}/control/burst/10 and /control/chain/10 until stopped");
+    await Task.Delay(Timeout.Infinite);
 }
 
 var jar = Environment.GetEnvironmentVariable("SELENIUM_SERVER_JAR");
@@ -70,6 +82,7 @@ foreach (var (library, project) in projects)
 
 var servers = new List<Process>();
 using var http = new HttpClient();
+using var controlPage = ServeControlPage();
 var failed = false;
 try
 {
@@ -157,6 +170,67 @@ if (File.Exists(file)) PrintTables(ReadRows(file).ToList(), perRun: false);
 var requestsFile = Path.ChangeExtension(file, ".requests.tsv");
 if (File.Exists(requestsFile)) PrintRequestDifferences(ReadRequests(requestsFile).ToList());
 return failed ? 1 : 0;
+
+HttpListener ServeControlPage()
+{
+    var listener = new HttpListener();
+    listener.Prefixes.Add($"http://127.0.0.1:{controlPort}/");
+    try
+    {
+        listener.Start();
+    }
+    catch (HttpListenerException exception)
+    {
+        Console.Error.WriteLine($"control page not served, port {controlPort}: {exception.Message}");
+        return listener;
+    }
+    _ = Task.Run(async () =>
+    {
+        while (listener.IsListening)
+        {
+            try
+            {
+                var context = await listener.GetContextAsync();
+                _ = Task.Run(() => AnswerControlPage(context));
+            }
+            catch (Exception) when (!listener.IsListening)
+            {
+            }
+        }
+    });
+    return listener;
+}
+
+// /control/burst/{n}: n scripts in the document. /control/chain/{n}: n scripts, each adding the next. ?data={k} adds k data: URL images.
+static void AnswerControlPage(HttpListenerContext context)
+{
+    var path = context.Request.Url!.AbsolutePath.Trim('/').Split('/');
+    var dataUrls = int.TryParse(context.Request.QueryString["data"], out var k) ? k : 0;
+    var (type, body) = path switch
+    {
+        ["control", "burst", var n] when int.TryParse(n, out var count) =>
+            ("text/html", Document($"burst {count}", string.Concat(Enumerable.Range(1, count).Select(i => $"<script src=\"/control/burst/{count}/{i}.js\"></script>")))),
+        ["control", "chain", var n] when int.TryParse(n, out var count) =>
+            ("text/html", Document($"chain {count}", count > 0 ? $"<script src=\"/control/chain/{count}/1.js\"></script>" : "")),
+        ["control", "burst", _, var name] when name.EndsWith(".js") => ("text/javascript", ""),
+        ["control", "chain", var n, var name] when int.TryParse(n, out var count) && int.TryParse(name.Replace(".js", ""), out var i) =>
+            ("text/javascript", i < count ? $"document.head.append(Object.assign(document.createElement('script'), {{ src: '/control/chain/{count}/{i + 1}.js' }}));" : ""),
+        _ => ("", ""),
+    };
+    var response = context.Response;
+    response.Headers["Cache-Control"] = "no-store";
+    response.StatusCode = type == "" ? 404 : 200;
+    if (type != "") response.ContentType = type;
+    var bytes = Encoding.UTF8.GetBytes(body);
+    response.ContentLength64 = bytes.Length;
+    response.OutputStream.Write(bytes);
+    response.Close();
+
+    string Document(string title, string subresources) =>
+        $"<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body>{subresources}" +
+        string.Concat(Enumerable.Range(1, dataUrls).Select(i => $"<img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' id='d{i}'/%3E\">")) +
+        "</body></html>";
+}
 
 void Serve(string command, string arguments, StreamWriter log)
 {
