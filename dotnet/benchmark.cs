@@ -71,7 +71,8 @@ for (var round = 1; round <= rounds; round++)
             for (var i = 0; i < lines.Length; i++)
             {
                 if (lines[i].Contains("Failed ") || lines[i].Contains("Exception")) Console.WriteLine("    " + lines[i].Trim());
-                if (lines[i].Contains("Error Message") && i + 1 < lines.Length) Console.WriteLine("    " + lines[++i].Trim());
+                if (!lines[i].Contains("Error Message")) continue;
+                while (++i < lines.Length && !lines[i].Contains("Stack Trace") && !lines[i].Contains("expected count")) Console.WriteLine("    " + lines[i].Trim());
             }
         }
     }
