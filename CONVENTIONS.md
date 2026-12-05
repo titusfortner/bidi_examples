@@ -216,6 +216,7 @@ document request.
   | `finish_ms` | when the feature's work was done, from the page's time origin; empty for tests without a second finish line |
   | `viewport` | `innerWidth` x `innerHeight` as the page reports it |
   | `grid` | host and port of `SELENIUM_REMOTE_URL`; empty when the library started the browser on this machine |
+  | `latency_ms` | the round-trip latency the runner added between the test and the grid (`BENCHMARK_LATENCY_MS`); empty without `--latency` |
 
 - **Request lines** go to a second file beside the first, its name ending `.requests.tsv` in place of
   `.tsv`: one line per request per load, with `run`, `load`, `library`, `test`, `site`, `source`
@@ -240,6 +241,16 @@ document request.
   `-grid`, and the runner prints where the rows' browsers were started. The grid is started separately,
   for example `java -jar selenium-server-<version>.jar standalone --host 127.0.0.1 --selenium-manager true`.
   On a grid all three libraries drive the grid's Chrome, so Playwright does not use its bundled Chromium.
+  `--latency <ms>[,<ms>...]` measures what distance from the grid costs. The runner starts a grid from the
+  jar `SELENIUM_SERVER_JAR` names and [Toxiproxy](https://github.com/Shopify/toxiproxy) (`toxiproxy-server`
+  on the `PATH`) in front of it, both on this machine, and runs every round once at each latency, a fixed
+  delay of half the value in each direction; `0` goes through the proxy with no delay. The grid is
+  started with `--grid-url` set to the proxy's address, so each session's WebSocket (BiDi or CDP) goes
+  through the proxy as well as its HTTP commands. The run's name ends `-latency`, the two servers' output
+  is in a `.servers.log` file beside the rows, and each table line is one variant at one latency. With
+  more than one latency the runner also fits each variant's time against the latency: the slope is the
+  number of round trips the load waited on, and the time at no latency is the rest. The page's timings
+  are taken in the browser, so only what makes the browser wait for the test shows as a slope.
 
 ## Running
 
