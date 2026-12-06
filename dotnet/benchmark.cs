@@ -557,7 +557,9 @@ static async Task AnswerKindsAsync(HttpListenerContext context)
     var request = context.Request;
     var response = context.Response;
     var path = request.Url!.AbsolutePath.Trim('/').Split('/');
-    var token = path.Length > 2 ? path[2] : Guid.NewGuid().ToString("N")[..10];
+    // A token starting with r marks a load of /control/kinds?read, whose scripts read every fetch's body.
+    var token = path.Length > 2 ? path[2] : (request.Url.Query.Contains("read") ? "r" : "") + Guid.NewGuid().ToString("N")[..10];
+    var read = token.StartsWith('r') ? ".then(response => response.text())" : "";
     var kind = path.Length > 3 ? path[3] : "start";
     if (kind == "cors" && request.HttpMethod == "OPTIONS") kind = "cors-preflight";
     ControlLog.Write(token, kind, request.HttpMethod, request.Url.ToString());
@@ -594,10 +596,10 @@ static async Task AnswerKindsAsync(HttpListenerContext context)
             $"<body>kinds<img src=\"{at}/image\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\"><iframe src=\"{at}/iframe\"></iframe><iframe src=\"{at}/gate\"></iframe></body></html>"),
         "stylesheet" => (200, "text/css", $"@font-face {{ font-family: kind; src: url({at}/font); }} body {{ font-family: kind; }}"),
         "script" => (200, "text/javascript",
-            $"fetch('{at}/fetch'); const xhr = new XMLHttpRequest(); xhr.open('GET', '{at}/xhr'); xhr.send(); fetch('{at}/post', {{ method: 'POST', body: 'x' }}); " +
-            $"fetch('{other}{at}/cors', {{ headers: {{ 'X-Kind': 'cors' }} }}); navigator.sendBeacon('{at}/beacon', 'x'); new Worker('{at}/worker'); " +
-            $"new WebSocket('ws://127.0.0.1:{request.Url.Port}{at}/websocket'); fetch('{at}/missing'); fetch('{at}/redirect');"),
-        "worker" => (200, "text/javascript", $"fetch('{at}/worker-fetch');"),
+            $"fetch('{at}/fetch'){read}; const xhr = new XMLHttpRequest(); xhr.open('GET', '{at}/xhr'); xhr.send(); fetch('{at}/post', {{ method: 'POST', body: 'x' }}){read}; " +
+            $"fetch('{other}{at}/cors', {{ headers: {{ 'X-Kind': 'cors' }} }}){read}; navigator.sendBeacon('{at}/beacon', 'x'); new Worker('{at}/worker'); " +
+            $"new WebSocket('ws://127.0.0.1:{request.Url.Port}{at}/websocket'); fetch('{at}/missing'){read}; fetch('{at}/redirect'){read};"),
+        "worker" => (200, "text/javascript", $"fetch('{at}/worker-fetch'){read};"),
         "iframe" => (200, "text/html", $"<!doctype html><img src=\"{at}/iframe-image\">"),
         "image" or "iframe-image" or "favicon" => (200, "image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
         "missing" => (404, "text/plain", ""),
@@ -783,7 +785,8 @@ void PrintTables(List<Row> rows, bool perRun, Dictionary<(string Key, string Tes
                 var failures = loads.Count(row => row.Outcome == "failed");
                 var withErrors = loads.Count(row => row.HandlerErrors > 0);
                 if (loads.Count == 0 && wanted is null or 0) return "-".PadRight(width);
-                var unequal = libraries.Select(other => Select(group.Key.Site, other, run, group.Key.Scenario, variant).Count(row => row.Outcome == "loaded")).Distinct().Count() > 1;
+                var unequal = libraries.Select(other => Select(group.Key.Site, other, run, group.Key.Scenario, variant).ToList()).Where(other => other.Count > 0)
+                    .Select(other => other.Count(row => row.Outcome == "loaded")).Distinct().Count() > 1;
                 return $"{(unequal ? "!" : "")}{present}{(wanted is int w ? $" / {w}" : "")}{(failures > 0 ? $" {failures}f" : "")}{(withErrors > 0 ? $" {withErrors}e" : "")}".PadRight(width);
             });
             Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
@@ -898,12 +901,12 @@ void PrintKinds(List<string> requestFiles, List<string> serverFiles, List<Row> r
         "cors-preflight", "cors", "beacon", "worker", "worker-fetch", "websocket", "missing", "redirect", "redirected"];
     var server = serverFiles.SelectMany(ReadTsv).GroupBy(field => field("token")).ToDictionary(group => group.Key, group => group.Select(field => field("kind")).ToHashSet());
     var keyOfLoad = rows.GroupBy(row => row.LoadId).ToDictionary(group => group.Key, group => group.First().Library);
-    var loads = requestFiles.SelectMany(ReadTsv).Where(field => field("site").EndsWith("/control/kinds")).GroupBy(field => field("load")).Select(load =>
+    var loads = requestFiles.SelectMany(ReadTsv).Where(field => field("site").Contains("/control/kinds")).GroupBy(field => field("load")).Select(load =>
     {
         var lines = load.Select(field => (Source: field("source"), Kind: KindOf(field("url"), field("method")), Blocked: field("blocked") == "true")).ToList();
         var token = load.Select(field => Regex.Match(field("url"), @"/control/kinds/(\w+)/").Groups[1].Value).FirstOrDefault(value => value != "") ?? "";
         var first = load.First();
-        return (Library: keyOfLoad.GetValueOrDefault(first("load"), first("library")), Test: first("test"), Lines: lines, Server: server.GetValueOrDefault(token, []));
+        return (Library: keyOfLoad.GetValueOrDefault(first("load"), first("library")), Test: $"{first("test")} on {first("site")}", Lines: lines, Server: server.GetValueOrDefault(token, []));
     }).ToList();
     if (loads.Count == 0) return;
     var libraries = keys.Where(key => loads.Any(load => load.Library == key)).ToArray();

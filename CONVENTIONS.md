@@ -141,7 +141,8 @@ Where a library cannot do a test, the test is absent from that project:
 | `HeadersTest` | add a header to every request to the site's own host: `Narrow` or `Universal` | `Predicate` in Selenium |
 | `MatchTest` | add a header to `m` of the control page's 200 requests, those to `localhost` rather than `127.0.0.1`: `Narrow` or `Universal`, checked by the page | `Predicate` in Selenium |
 | `BodyTest` | response bodies of 10 scripts of 1 KB, 100 KB or 1 MB: `None` observes without collecting them, `All` collects and reads every one and checks it byte for byte | none |
-| `ReliabilityTest` | `Aborted`: continue a request 500 ms after the page aborted it (and, as a control, one it did not); `Closed`: close the browser while a handler holds a request for 3 s | none |
+| `ReliabilityTest` | `Aborted`: continue a request 500 ms after the page aborted it (and, as a control, one it did not); `Closed`: close the browser while a handler holds a request for 3 s; `Unwaited`: end the session right after the load while each observer call does 5 s or 10 s of awaited or blocking work, and write what became of each call and how long each closing call took to a `.closing.jsonl` file beside the rows ; `Throws`: an intercept handler (or observer) throws for one request without continuing it, with a 10 s navigation timeout, and what became of the load and where the exception surfaced go to a `.throws.jsonl` file (no row) | Dramaturge `Unwaited` and `Throws` observe: no per-request observer |
+| `SequenceTest` | Selenium only: 30 loads of `control/burst/200` in one browser with no feature in use, the same URL or a changing query string (`same-01` to `varied-30`), run as `Selenium` and `Selenium-uc` to see whether the default user context's cost grows | Playwright and Dramaturge: their contexts are always new |
 | `WaitTest` | wait for one response during the load: `Observe` with the library's own wait, or `Intercept` it in the response phase and let it through | Dramaturge `Intercept`: Dramaturge has no response-phase interception |
 | `WorkTest` | a handler doing work on every request, as each library dispatches it: `Observe` or `Intercept`, with the work as the variant | Dramaturge `Observe`: `Page` has no request event and `NetworkTrafficMonitor` has no per-request callback |
 
@@ -167,7 +168,7 @@ POST, a cross-origin fetch with a preflight, beacon, worker and a fetch from it,
 redirect), every URL carrying a token for the load, and the runner writes every request it receives to
 the run's `.server.tsv`, the record of what the browser really sent. A last iframe, `gate`, is held by
 the server until the requests the page's scripts start have arrived (or 5 s), so the load event comes
-after them. `bodies/{n}/{b}` has `n` scripts whose bodies are `b` bytes, known from the URL. `abort`
+after them. `kinds?read` is the same page with every fetch's body read by the script. `bodies/{n}/{b}` has `n` scripts whose bodies are `b` bytes, known from the URL. `abort`
 starts a fetch and aborts it 100 ms later; `pending` starts a fetch after the load event. `dotnet run benchmark.cs -- --serve` serves it alone, for
 running a test by hand.
 
@@ -312,7 +313,7 @@ document request.
     failed it writes a row with `outcome` `failed` and the error to the errors file. Per scenario and
     site it prints, for each variant and library, the loads present against the loads expected (one per
     round, at each latency), how many failed (`f`) or had handler errors (`e`), and `!` where the
-    libraries have different numbers of loads.
+    libraries that have the variant have different numbers of loads.
   - **A quiet machine.** At the start, at each round and at the end the runner records the load average,
     and the drivers, grids, proxies and test browsers it did not start. A test browser is a browser
     process started with automation flags or from a test build; it is active when its processes use 5%
