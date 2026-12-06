@@ -140,12 +140,15 @@ Where a library cannot do a test, the test is absent from that project:
 | `MockTest` | answer the demo page's fruits request with a stub: `Narrow` or `Universal` | `Predicate` in Selenium |
 | `HeadersTest` | add a header to every request to the site's own host: `Narrow` or `Universal` | `Predicate` in Selenium |
 | `MatchTest` | add a header to `m` of the control page's 200 requests, those to `localhost` rather than `127.0.0.1`: `Narrow` or `Universal`, checked by the page | `Predicate` in Selenium |
+| `BodyTest` | response bodies of 10 scripts of 1 KB, 100 KB or 1 MB: `None` observes without collecting them, `All` collects and reads every one and checks it byte for byte | none |
+| `ReliabilityTest` | `Aborted`: continue a request 500 ms after the page aborted it (and, as a control, one it did not); `Closed`: close the browser while a handler holds a request for 3 s | none |
 | `WaitTest` | wait for one response during the load: `Observe` with the library's own wait, or `Intercept` it in the response phase and let it through | Dramaturge `Intercept`: Dramaturge has no response-phase interception |
 | `WorkTest` | a handler doing work on every request, as each library dispatches it: `Observe` or `Intercept`, with the work as the variant | Dramaturge `Observe`: `Page` has no request event and `NetworkTrafficMonitor` has no per-request callback |
 
 `LogTest` runs on all five sites and on the control page, `BlockTest` on the news page, `MockTest` and `WaitTest` on the demo
 page, `HeadersTest` on the article and the demo page, `MatchTest` on `burst/200?match=1` and `?match=10`,
-and `WorkTest` on the article, the news page and the control page's bursts.
+`WorkTest` on the article, the news page and the control page's bursts, and `BodyTest` and
+`ReliabilityTest` on the control page only.
 
 **The control page** is served by the runner on this machine, at `http://127.0.0.1:8740/control/` (the runner stops if the port is taken), so
 that two loads are the same page and its own network time is near zero. It has two shapes, with the
@@ -158,7 +161,14 @@ A third shape, `waves/{d}/{w}`, has `w` scripts in its HTML, and the last of eac
 next `w`, `d` waves in all, so requests come `w` at a time. `?match={m}` asks for a burst's first `m`
 scripts from `localhost` instead, and a script sent with an `X-Benchmark` header records its host in
 `window.benchmarkHeaders`. `LogTest` loads bursts and chains at 10, 50 and 200, waves at 5x20, 5x40 and
-10x20, and `burst/10?data=200`. `dotnet run benchmark.cs -- --serve` serves it alone, for
+10x20, `burst/10?data=200`, and `kinds`. `kinds` redirects to a document with one request of each
+kind (stylesheet, font, script, image, `data:` image, iframe and an image in it, favicon, fetch, XHR,
+POST, a cross-origin fetch with a preflight, beacon, worker and a fetch from it, WebSocket, a 404, a
+redirect), every URL carrying a token for the load, and the runner writes every request it receives to
+the run's `.server.tsv`, the record of what the browser really sent. A last iframe, `gate`, is held by
+the server until the requests the page's scripts start have arrived (or 5 s), so the load event comes
+after them. `bodies/{n}/{b}` has `n` scripts whose bodies are `b` bytes, known from the URL. `abort`
+starts a fetch and aborts it 100 ms later; `pending` starts a fetch after the load event. `dotnet run benchmark.cs -- --serve` serves it alone, for
 running a test by hand.
 
 `Narrow` is a different mechanism in each library: Selenium puts URL patterns on the intercept and
@@ -320,6 +330,10 @@ document request.
   each variant's median, range and number of loads by library, then its difference from that library's
   `LogTest.Baseline` on that site in the same round, as the median and range over rounds, then
   the same for `finish_ms` where the scenario has it and for `next_command_ms`, and the request counts.
+  For `control/kinds` it prints, per test, kind and library, in how many loads the handler saw the
+  request, the browser held it for the handler, the server received it, and the page's list has it.
+  In `ReliabilityTest.Closed`, `navigated_ms` and `next_command_ms` are when closing the browser started
+  and returned, and `finish_ms` when the held request's handler returned.
   It then prints, per test and site, the URLs started before the load event that are in only one of the
   handler's list and the page's, or that the handler saw but the browser did not hold, with the number
   of loads for each library. Runs written before the counts were cut show `-` for them.

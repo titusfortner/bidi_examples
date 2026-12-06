@@ -47,9 +47,10 @@ for (var i = 0; i < args.Length; i++)
 if (report is not null)
 {
     var files = Directory.GetFiles(report, "*.tsv").Order().ToList();
-    var reportRows = files.Where(path => !path.EndsWith(".requests.tsv") && !path.EndsWith(".errors.tsv")).SelectMany(ReadRows).ToList();
+    var reportRows = files.Where(path => !path.EndsWith(".requests.tsv") && !path.EndsWith(".errors.tsv") && !path.EndsWith(".server.tsv")).SelectMany(ReadRows).ToList();
     PrintTables(reportRows, perRun: true, expected: null);
     PrintRequestDifferences(files.Where(path => path.EndsWith(".requests.tsv")).SelectMany(ReadRequests).ToList(), reportRows);
+    PrintKinds(files.Where(path => path.EndsWith(".requests.tsv")).ToList(), files.Where(path => path.EndsWith(".server.tsv")).ToList(), reportRows);
     return 0;
 }
 
@@ -170,6 +171,7 @@ if (only is not null) runners.RemoveAll(runner => !only.Contains(runner.Key));
 
 var servers = new List<Process>();
 using var http = new HttpClient();
+ControlLog.Path = Beside(".server.tsv");
 using var controlPage = ServeControlPage();
 var failed = 0;
 var attempted = new Dictionary<(string Key, string Test, string Site, string Latency), int>();
@@ -341,6 +343,7 @@ var rows = File.Exists(file) ? ReadRows(file).ToList() : [];
 var expected = attempted.Keys.GroupBy(cell => (cell.Key, cell.Test, cell.Site, cell.Latency)).ToDictionary(group => group.Key, _ => rounds);
 PrintTables(rows, perRun: false, expected);
 if (File.Exists(Beside(".requests.tsv"))) PrintRequestDifferences(ReadRequests(Beside(".requests.tsv")).ToList(), rows);
+if (File.Exists(Beside(".requests.tsv")) && File.Exists(Beside(".server.tsv"))) PrintKinds([Beside(".requests.tsv")], [Beside(".server.tsv")], rows);
 return failed > 0 ? 1 : 0;
 
 void WriteMeta() => File.WriteAllText(Beside(".meta.json"), meta.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
@@ -487,7 +490,7 @@ HttpListener ServeControlPage()
             try
             {
                 var context = await listener.GetContextAsync();
-                _ = Task.Run(() => AnswerControlPage(context));
+                _ = Task.Run(() => context.Request.Url!.AbsolutePath.StartsWith("/control/kinds") ? AnswerKindsAsync(context) : Task.Run(() => AnswerControlPage(context)));
             }
             catch (Exception) when (!listener.IsListening)
             {
@@ -499,8 +502,75 @@ HttpListener ServeControlPage()
 
 // /control/burst/{n}: n scripts in the document. /control/chain/{n}: n scripts, each adding the next. /control/waves/{d}/{w}: w scripts in
 // the document, and when all w of a wave have run, the last adds the next wave's w, d waves in all. ?data={k} adds k data: URL images.
+// /control/abort: a script starts a fetch and aborts it 100 ms later. /control/pending: a fetch starts after the load event.
+// /control/bodies/{n}/{b}: n scripts whose bodies are b bytes, "//" and the script's number in six digits, then x and a newline.
 // ?match={m} on a burst asks for its first m scripts from localhost instead of 127.0.0.1, and a script sent with an X-Benchmark header
 // records the host it was sent to in window.benchmarkHeaders.
+// /control/kinds redirects to a document whose requests are one of each kind, each URL /control/kinds/{token}/{kind} with a token
+// for the load, and the runner writes every request it receives to the run's .server.tsv. The gate iframe holds the load event until
+// the requests the page's scripts start have arrived, or 5 s.
+static async Task AnswerKindsAsync(HttpListenerContext context)
+{
+    var request = context.Request;
+    var response = context.Response;
+    var path = request.Url!.AbsolutePath.Trim('/').Split('/');
+    var token = path.Length > 2 ? path[2] : Guid.NewGuid().ToString("N")[..10];
+    var kind = path.Length > 3 ? path[3] : "start";
+    if (kind == "cors" && request.HttpMethod == "OPTIONS") kind = "cors-preflight";
+    ControlLog.Write(token, kind, request.HttpMethod, request.Url.ToString());
+    var other = $"http://localhost:{request.Url.Port}";
+    var at = $"/control/kinds/{token}";
+    response.Headers["Cache-Control"] = "no-store";
+    if (kind == "websocket" && request.IsWebSocketRequest)
+    {
+        var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
+        await socket.CloseAsync(System.Net.WebSockets.WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
+        return;
+    }
+    if (kind is "start" or "redirect")
+    {
+        response.StatusCode = 302;
+        response.RedirectLocation = kind == "start" ? $"{at}/document" : $"{at}/redirected";
+        response.Close();
+        return;
+    }
+    if (kind == "gate")
+    {
+        for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(5) && !ControlLog.Arrived(token, KindsStarted()); ) await Task.Delay(10);
+    }
+    if (kind is "cors" or "cors-preflight")
+    {
+        response.Headers["Access-Control-Allow-Origin"] = request.Headers["Origin"] ?? "*";
+        response.Headers["Access-Control-Allow-Headers"] = "X-Kind";
+    }
+    var (status, type, body) = kind switch
+    {
+        "document" => (200, "text/html",
+            "<!doctype html><html><head><meta charset=\"utf-8\"><script>performance.setResourceTimingBufferSize(100000)</script><title>kinds</title>" +
+            $"<link rel=\"icon\" href=\"{at}/favicon\"><link rel=\"stylesheet\" href=\"{at}/stylesheet\"><script src=\"{at}/script\"></script></head>" +
+            $"<body>kinds<img src=\"{at}/image\"><img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\"><iframe src=\"{at}/iframe\"></iframe><iframe src=\"{at}/gate\"></iframe></body></html>"),
+        "stylesheet" => (200, "text/css", $"@font-face {{ font-family: kind; src: url({at}/font); }} body {{ font-family: kind; }}"),
+        "script" => (200, "text/javascript",
+            $"fetch('{at}/fetch'); const xhr = new XMLHttpRequest(); xhr.open('GET', '{at}/xhr'); xhr.send(); fetch('{at}/post', {{ method: 'POST', body: 'x' }}); " +
+            $"fetch('{other}{at}/cors', {{ headers: {{ 'X-Kind': 'cors' }} }}); navigator.sendBeacon('{at}/beacon', 'x'); new Worker('{at}/worker'); " +
+            $"new WebSocket('ws://127.0.0.1:{request.Url.Port}{at}/websocket'); fetch('{at}/missing'); fetch('{at}/redirect');"),
+        "worker" => (200, "text/javascript", $"fetch('{at}/worker-fetch');"),
+        "iframe" => (200, "text/html", $"<!doctype html><img src=\"{at}/iframe-image\">"),
+        "image" or "iframe-image" or "favicon" => (200, "image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+        "missing" => (404, "text/plain", ""),
+        "cors-preflight" => (204, "", ""),
+        _ => (200, "text/plain", kind),
+    };
+    response.StatusCode = status;
+    if (type != "") response.ContentType = type;
+    var bytes = Encoding.UTF8.GetBytes(body);
+    response.ContentLength64 = bytes.Length;
+    response.OutputStream.Write(bytes);
+    response.Close();
+}
+
+static string[] KindsStarted() => ["fetch", "xhr", "post", "cors", "beacon", "worker-fetch", "websocket", "missing", "redirected", "font", "iframe-image"];
+
 static void AnswerControlPage(HttpListenerContext context)
 {
     var path = context.Request.Url!.AbsolutePath.Trim('/').Split('/');
@@ -520,6 +590,14 @@ static void AnswerControlPage(HttpListenerContext context)
                 $"(window.benchmarkWaves ??= {{}})[{wave}] = (window.benchmarkWaves[{wave}] ?? 0) + 1; if (window.benchmarkWaves[{wave}] === {width}) for (let i = 1; i <= {width}; i++) " +
                 $"document.head.append(Object.assign(document.createElement('script'), {{ src: '/control/waves/{depth}/{width}/{wave + 1}-' + i + '.js' }}));"),
         ["control", "burst", _, var name] when name.EndsWith(".js") => ("text/javascript", marked),
+        ["control", "abort"] => ("text/html", Document("abort",
+            "<script>const controller = new AbortController(); fetch('/control/abort/fetch', { signal: controller.signal }).catch(() => {}); setTimeout(() => controller.abort(), 100);</script>")),
+        ["control", "pending"] => ("text/html", Document("pending", "<script>addEventListener('load', () => setTimeout(() => fetch('/control/pending/slow').catch(() => {}), 0));</script>")),
+        ["control", "abort" or "pending", _] => ("text/plain", "x"),
+        ["control", "bodies", var n, var b] when int.TryParse(n, out var count) && int.TryParse(b, out var size) && size > 9 =>
+            ("text/html", Document($"bodies {count} x {size}", string.Concat(Enumerable.Range(1, count).Select(i => $"<script src=\"/control/bodies/{count}/{size}/{i}.js\"></script>")))),
+        ["control", "bodies", _, var b, var name] when int.TryParse(b, out var size) && size > 9 && int.TryParse(name.Replace(".js", ""), out var i) =>
+            ("text/javascript", $"//{i:D6}" + new string('x', size - 9) + "\n"),
         ["control", "chain", var n, var name] when int.TryParse(n, out var count) && int.TryParse(name.Replace(".js", ""), out var i) =>
             ("text/javascript", i < count ? $"document.head.append(Object.assign(document.createElement('script'), {{ src: '/control/chain/{count}/{i + 1}.js' }}));" : ""),
         _ => ("", ""),
@@ -768,6 +846,56 @@ static (double Slope, double Intercept)? Fit(IEnumerable<(double X, double Y)> p
     return (slope, meanY - slope * meanX);
 }
 
+// On control/kinds, per kind of request: in how many loads the handler saw it, the browser held it for the handler, the server received it,
+// and the page's own list has it.
+void PrintKinds(List<string> requestFiles, List<string> serverFiles, List<Row> rows)
+{
+    if (serverFiles.Count == 0) return;
+    string[] kinds = ["start", "document", "stylesheet", "font", "script", "image", "data-image", "iframe", "iframe-image", "gate", "favicon", "fetch", "xhr", "post",
+        "cors-preflight", "cors", "beacon", "worker", "worker-fetch", "websocket", "missing", "redirect", "redirected"];
+    var server = serverFiles.SelectMany(ReadTsv).GroupBy(field => field("token")).ToDictionary(group => group.Key, group => group.Select(field => field("kind")).ToHashSet());
+    var keyOfLoad = rows.GroupBy(row => row.LoadId).ToDictionary(group => group.Key, group => group.First().Library);
+    var loads = requestFiles.SelectMany(ReadTsv).Where(field => field("site").EndsWith("/control/kinds")).GroupBy(field => field("load")).Select(load =>
+    {
+        var lines = load.Select(field => (Source: field("source"), Kind: KindOf(field("url"), field("method")), Blocked: field("blocked") == "true")).ToList();
+        var token = load.Select(field => Regex.Match(field("url"), @"/control/kinds/(\w+)/").Groups[1].Value).FirstOrDefault(value => value != "") ?? "";
+        var first = load.First();
+        return (Library: keyOfLoad.GetValueOrDefault(first("load"), first("library")), Test: first("test"), Lines: lines, Server: server.GetValueOrDefault(token, []));
+    }).ToList();
+    if (loads.Count == 0) return;
+    var libraries = keys.Where(key => loads.Any(load => load.Library == key)).ToArray();
+    const int width = 26;
+    Console.WriteLine("control/kinds, per kind of request, in how many loads: the handler saw it / the browser held it for the handler / the server received it / the page's list has it");
+    foreach (var test in loads.Select(load => load.Test).Distinct().Order())
+    {
+        Console.WriteLine($"{test} ({string.Join(", ", libraries.Select(library => $"{library} {loads.Count(load => load.Library == library && load.Test == test)} loads"))})");
+        Console.WriteLine("kind".PadRight(16) + string.Concat(libraries.Select(library => library.PadRight(width))));
+        foreach (var kind in kinds)
+        {
+            var cells = libraries.Select(library =>
+            {
+                var these = loads.Where(load => load.Library == library && load.Test == test).ToList();
+                if (these.Count == 0) return "-".PadRight(width);
+                var seen = these.Count(load => load.Lines.Any(line => line.Source == "handler" && line.Kind == kind));
+                var held = these.Count(load => load.Lines.Any(line => line.Source == "handler" && line.Kind == kind && line.Blocked));
+                var received = these.Count(load => load.Server.Contains(kind));
+                var listed = these.Count(load => load.Lines.Any(line => line.Source == "page" && line.Kind == kind));
+                return $"{seen,2} / {held,2} / {received,2} / {listed,2}".PadRight(width);
+            });
+            Console.WriteLine(kind.PadRight(16) + string.Concat(cells));
+        }
+        Console.WriteLine();
+    }
+
+    static string KindOf(string url, string method)
+    {
+        if (url.StartsWith("data:")) return "data-image";
+        if (Regex.IsMatch(url, @"/control/kinds/?$")) return "start";
+        var kind = Regex.Match(url, @"/control/kinds/\w+/([\w-]+)").Groups[1].Value;
+        return kind == "cors" && method == "OPTIONS" ? "cors-preflight" : kind == "" ? "other" : kind;
+    }
+}
+
 void PrintRequestDifferences(List<Request> requests, List<Row> rows)
 {
     var libraries = keys.Where(key => rows.Any(row => row.Library == key)).ToArray();
@@ -821,3 +949,23 @@ record Row(string Run, string LoadId, string Library, string Scenario, string Va
 record Request(string Load, string Library, string Test, string Site, string Source, string Url, string Blocked);
 
 record TrxResult(string Test, string Site, string Outcome, string Message);
+
+static class ControlLog
+{
+    public static string? Path { get; set; }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentDictionary<string, bool>> Seen = new();
+
+    public static void Write(string token, string kind, string method, string url)
+    {
+        Seen.GetOrAdd(token, _ => new()).TryAdd(kind, true);
+        if (Path is null) return;
+        lock (Seen)
+        {
+            if (!File.Exists(Path)) File.AppendAllText(Path, "time\ttoken\tkind\tmethod\turl\n");
+            File.AppendAllText(Path, $"{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}\t{token}\t{kind}\t{method}\t{url}\n");
+        }
+    }
+
+    public static bool Arrived(string token, IEnumerable<string> kinds) => Seen.TryGetValue(token, out var seen) && kinds.All(seen.ContainsKey);
+}
