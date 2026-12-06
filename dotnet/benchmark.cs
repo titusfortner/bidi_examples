@@ -111,15 +111,8 @@ var meta = new JsonObject
         ["clean"] = Command("git", "status --porcelain").Trim() == "",
         ["status"] = Command("git", "status --porcelain").Trim(),
     },
-    ["machine"] = new JsonObject
-    {
-        ["name"] = Environment.MachineName,
-        ["model"] = Command("sysctl", "-n hw.model").Trim(),
-        ["cpu"] = Command("sysctl", "-n machdep.cpu.brand_string").Trim(),
-        ["cores"] = Environment.ProcessorCount,
-        ["memory_bytes"] = Command("sysctl", "-n hw.memsize").Trim(),
-        ["os"] = $"{RuntimeInformation.OSDescription} (macOS {Command("sw_vers", "-productVersion").Trim()})",
-    },
+    ["machine"] = MachineFacts(),
+    ["hosted_runner"] = HostedRunner(),
     ["dotnet"] = new JsonObject { ["sdk"] = Command("dotnet", "--version").Trim(), ["runtime"] = RuntimeInformation.FrameworkDescription },
     ["libraries"] = new JsonObject
     {
@@ -421,7 +414,8 @@ JsonObject Machine()
     return new JsonObject
     {
         ["time"] = DateTimeOffset.UtcNow.ToString("O"),
-        ["load_average"] = Command("sysctl", "-n vm.loadavg").Trim().Trim('{', '}').Trim(),
+        ["load_average"] = LoadAverage(),
+        ["cpu_times"] = CpuTimes(),
         ["drivers_grids_proxies"] = new JsonArray([.. others.Where(process => Regex.IsMatch(process.Command.Split(' ')[0], @"(chromedriver|toxiproxy-server|geckodriver|msedgedriver|java)$")
             && Regex.IsMatch(process.Command, @"chromedriver|selenium-server|toxiproxy-server|geckodriver|msedgedriver"))
             .Select(process => Describe((process.Pid, process.Cpu, process.Age, process.Command)))]),
@@ -450,6 +444,55 @@ JsonObject Machine()
 
 static string PackageVersion(string project, string package) =>
     XDocument.Load(project).Descendants("PackageReference").FirstOrDefault(reference => (string?)reference.Attribute("Include") == package)?.Attribute("Version")?.Value ?? "";
+
+static JsonObject MachineFacts()
+{
+    if (!OperatingSystem.IsLinux())
+    {
+        return new JsonObject
+        {
+            ["name"] = Environment.MachineName,
+            ["model"] = Command("sysctl", "-n hw.model").Trim(),
+            ["cpu"] = Command("sysctl", "-n machdep.cpu.brand_string").Trim(),
+            ["cores"] = Environment.ProcessorCount,
+            ["memory_bytes"] = Command("sysctl", "-n hw.memsize").Trim(),
+            ["os"] = $"{RuntimeInformation.OSDescription} (macOS {Command("sw_vers", "-productVersion").Trim()})",
+        };
+    }
+    return new JsonObject
+    {
+        ["name"] = Environment.MachineName,
+        ["model"] = $"{Read("/sys/devices/virtual/dmi/id/sys_vendor")} {Read("/sys/devices/virtual/dmi/id/product_name")}".Trim(),
+        ["cpu"] = Value("/proc/cpuinfo", "model name"),
+        ["cores"] = Environment.ProcessorCount,
+        ["memory_bytes"] = long.TryParse(Value("/proc/meminfo", "MemTotal").Split(' ')[0], out var kilobytes) ? (kilobytes * 1024).ToString(CultureInfo.InvariantCulture) : "",
+        ["os"] = $"{RuntimeInformation.OSDescription} ({Value("/etc/os-release", "PRETTY_NAME")})",
+        // 1 stops Chrome's namespace sandbox unless an AppArmor profile allows the binary; the workflow sets it to 0 rather than pass --no-sandbox.
+        ["apparmor_restrict_unprivileged_userns"] = Read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"),
+    };
+
+    static string Read(string path) => File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+
+    static string Value(string path, string key) => File.Exists(path)
+        ? File.ReadLines(path).Where(line => line.StartsWith(key, StringComparison.Ordinal)).Select(line => line[(line.IndexOfAny([':', '=']) + 1)..].Trim().Trim('"')).FirstOrDefault() ?? ""
+        : "";
+}
+
+static string LoadAverage() => OperatingSystem.IsLinux()
+    ? string.Join(' ', File.ReadAllText("/proc/loadavg").Split(' ').Take(3))
+    : Command("sysctl", "-n vm.loadavg").Trim().Trim('{', '}').Trim();
+
+// Linux only, cumulative since boot: the difference between two records is each state's share of the time between them, steal (a VM's time taken by its host) included.
+static JsonObject? CpuTimes() => OperatingSystem.IsLinux()
+    ? new JsonObject(new[] { "user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal" }
+        .Zip(File.ReadLines("/proc/stat").First().Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1), (name, value) => KeyValuePair.Create(name, (JsonNode?)long.Parse(value, CultureInfo.InvariantCulture))))
+    : null;
+
+static JsonObject? HostedRunner() => Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ? null : new JsonObject(new[]
+{
+    "GITHUB_REPOSITORY", "GITHUB_WORKFLOW", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_NUMBER", "GITHUB_RUN_ATTEMPT", "GITHUB_JOB",
+    "BENCHMARK_EXPERIMENT", "RUNNER_NAME", "RUNNER_ENVIRONMENT", "RUNNER_OS", "RUNNER_ARCH", "ImageOS", "ImageVersion",
+}.Select(name => KeyValuePair.Create(name, (JsonNode?)Environment.GetEnvironmentVariable(name))));
 
 static string Command(string command, string arguments)
 {

@@ -318,11 +318,15 @@ document request.
     process started with automation flags or from a test build; it is active when its processes use 5%
     CPU or more, or it is under 10 minutes old, so browsers left idle by old runs are recorded and
     ignored. The runner refuses to start while someone else's test browsers are active, unless given
-    `--busy`.
+    `--busy`. On Linux each record also has the CPU's times since boot (`/proc/stat`), so the time a
+    virtual machine lost to its host (`steal`) between two records can be worked out.
   - **Metadata.** `.meta.json` holds the command line, the repository's commit and whether the tree was
     clean, the machine, OS, .NET, library, browser, chromedriver, grid and Toxiproxy versions, every
     process's seed, time and result, the machine records, the first launch record of each library and
-    launch, the warm-up time in all, failed loads and the grid's leaked sessions.
+    launch, the warm-up time in all, failed loads and the grid's leaked sessions. The runner works on
+    macOS and Linux; on Linux the machine also has `apparmor_restrict_unprivileged_userns`, which decides
+    whether Chrome's sandbox can start. On GitHub Actions `hosted_runner` has the workflow run, attempt,
+    job, experiment, commit, runner and runner image (`GITHUB_*`, `RUNNER_*`, `ImageOS`, `ImageVersion`).
 
   The runner prints the viewports and browser versions the rows report, rows whose page list reached
   the resource timing buffer's 250 entries (the control page raises its buffer first thing; other pages
@@ -361,6 +365,26 @@ document request.
   slopes, the median of their projections to no latency and of their rms residuals, and the slope
   between each pair of neighbouring latencies' medians, which shows how straight the line is. The page's timings are
   taken in the browser, so only what makes the browser wait for the test shows as a slope.
+- **On GitHub Actions.** [`dotnet-benchmarks.yml`](.github/workflows/dotnet-benchmarks.yml) runs the
+  runner on a hosted runner, `ubuntu-24.04` unless `macos-15` is chosen, twice a week and on demand.
+  Each experiment, the runner's scenario and site arguments, is one job on its own machine, with every
+  library and every latency in it, because the runner compares only within a machine. The workflow
+  downloads the pinned Chrome for Testing build and its chromedriver, the grid jar and Toxiproxy, checks
+  each against the checksum at the top of the workflow, and lifts Ubuntu's restriction on user
+  namespaces so Chrome's sandbox starts without a launch flag. A job writes the runner's tables to its
+  summary and uploads everything the run wrote, with the console output, as one artifact named
+  `dotnet-benchmark-<run id>-<attempt>-<experiment>`, kept 90 days. A job is red when a load failed or
+  the run did not finish; its data is uploaded either way. To start one and fetch its data:
+
+  ```bash
+  gh workflow run dotnet-benchmarks.yml -f experiments="LogTest control/; MatchTest control/" -f latencies=0,50,100,150 -f rounds=5
+  ```
+
+  ```bash
+  gh run download <run id> --dir .local/research/network-handler-perf-data/actions/<run id>
+  ```
+
+  Each artifact is a directory there; `dotnet run benchmark.cs -- <that directory>` prints its tables.
 
 ## Running
 
