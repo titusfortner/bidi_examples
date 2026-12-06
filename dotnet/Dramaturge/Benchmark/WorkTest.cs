@@ -70,13 +70,15 @@ public class WorkTest : NewBrowserPageTest
         });
 
         await Page.NavigateAsync(site);
+        double navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        double nextCommand = BenchmarkRow.Now();
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         string page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         Func<string, double?, bool?> beforeLoad = BenchmarkRow.StartedBeforeLoad(page);
         double? last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
-        BenchmarkRow.Append(TestContext, site, page, log, holds, last, work, finished);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, last, work, finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     private static async Task DoAsync(string work, StreamWriter file, string url, Func<Task>? command)

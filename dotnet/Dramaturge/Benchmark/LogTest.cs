@@ -43,9 +43,12 @@ public class LogTest : NewBrowserPageTest
     public async Task Baseline(string site)
     {
         await Page.NavigateAsync(site);
+        double navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        double nextCommand = BenchmarkRow.Now();
         string page = await Page.EvaluateAsync<string>(ReadPage);
 
-        BenchmarkRow.Append(TestContext, site, page, [], []);
+        BenchmarkRow.Append(TestContext, site, page, [], [], navigated: navigated, nextCommand: nextCommand);
     }
 
     [TestMethod]
@@ -68,10 +71,13 @@ public class LogTest : NewBrowserPageTest
         await monitor.StartMonitoringAsync();
 
         await Page.NavigateAsync(site);
+        double navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        double nextCommand = BenchmarkRow.Now();
         string page = await Page.EvaluateAsync<string>(ReadPage);
         IReadOnlyList<NetworkRequest> log = await monitor.GetCapturedTrafficAsync(TimeSpan.Zero);
 
-        BenchmarkRow.Append(TestContext, site, page, [.. log.Select(request => (request.Method, request.Url, (int?)request.ResponseStatusCode, (bool?)null, (double?)(request.StartedDateTime - DateTime.UnixEpoch).TotalMilliseconds))], []);
+        BenchmarkRow.Append(TestContext, site, page, [.. log.Select(request => (request.Method, request.Url, (int?)request.ResponseStatusCode, (bool?)null, (double?)(request.StartedDateTime - DateTime.UnixEpoch).TotalMilliseconds))], [], navigated: navigated, nextCommand: nextCommand);
     }
 
     [TestMethod]
@@ -107,9 +113,11 @@ public class LogTest : NewBrowserPageTest
         });
 
         await Page.NavigateAsync(site);
+        double navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        double nextCommand = BenchmarkRow.Now();
         string page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
-        BenchmarkRow.Append(TestContext, site, page, log, holds);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 }

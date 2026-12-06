@@ -186,10 +186,32 @@ document request.
   offers it: Playwright's context `ViewportSize`, Dramaturge's `BrowserOptions.Viewport` in
   `NewBrowserPageTest`, and in Selenium a BiDi `browsingContext.setViewport` when the driver starts,
   which applies to the functional tests too. Each fixture also gives a navigation 2 minutes instead of
-  the libraries' 30 s default, because the news page's load event sometimes takes longer, and a load
-  that times out writes no row.
+  the libraries' 30 s default, because the news page's load event sometimes takes longer.
+- **One browser.** `BENCHMARK_CHROME` names a Chrome for Testing binary and `BENCHMARK_CHROMEDRIVER` its
+  chromedriver. Locally Selenium passes them as `BinaryLocation` and the driver service, Playwright as
+  `ExecutablePath`, and Dramaturge as `AtLocation` (its own launcher reads the driver from
+  `CHROMEDRIVER_EXECUTABLE`). On a grid the grid starts the browser, so the runner configures it there.
+- **How the browser was launched** is the row's `launch`: `chromedriver` (Selenium), `pipe` (Playwright,
+  through its node driver), `websocket` (Dramaturge launching Chrome itself, with its own BiDi mapper),
+  or `grid`. `BENCHMARK_DRAMATURGE_LAUNCH=chromedriver` makes Dramaturge launch through chromedriver
+  (`LaunchUsingDriver`), so that its mapper and chromedriver's can be told apart.
+- **A warm-up load.** The first load of a process is slower, so when `BENCHMARK` is set each project's
+  `[AssemblyInitialize]` starts a browser the way the fixture does, loads `control/burst/10` and closes
+  it, writing no row. While that browser is open it appends one JSON line to the file
+  `BENCHMARK_LAUNCHES` names: the library, the launch, how long the warm-up took, and the command lines
+  of the processes it started (the driver, Playwright's node driver, the browser), found among the
+  descendants of the test process, or of the grid's process (`BENCHMARK_GRID_PID`) on a grid.
+- **Handler errors do not lose the load.** A handler catches its errors and the test passes them to
+  `BenchmarkRow`, which counts them on the row (`handler_errors`) and writes each one to a third file
+  beside the rows, its name ending `.errors.tsv`. A test fails only when the page did not load (or,
+  in `MockTest`, the stub was not shown); then it writes no row, and the runner writes one for it.
+- **When the test can go on.** Right after the navigation returns, each test notes the client clock,
+  sends one command (it reads `document.title`), and notes the clock again: `navigated_ms` and
+  `next_command_ms`. `WaitTest` has neither, because its finish line is when its wait returns.
 - **Counts stop at the load event.** The load event is where `load_ms` ends, so the
-  counts on a row are of requests that started before `loadEventEnd`. A handler's start time is an
+  counts on a row are of requests that started before `loadEventEnd`. A request whose URL is in the
+  page's list exactly once, as every request on the control page is, is placed by the page's own start
+  time for it, the same way in every library. Otherwise a handler's start time is an
   epoch time compared with the page's `timeOrigin` plus `loadEventEnd`: Selenium uses the event's
   `Timestamp`, Dramaturge the request's `Timings.TimeOrigin` (route) or `StartedDateTime` (monitor),
   and a Playwright route the client clock when it is called. Playwright's `Request.Timing.StartTime`
@@ -227,6 +249,13 @@ document request.
   | `viewport` | `innerWidth` x `innerHeight` as the page reports it |
   | `grid` | host and port of `SELENIUM_REMOTE_URL`; empty when the library started the browser on this machine |
   | `latency_ms` | the round-trip latency the runner added between the test and the grid (`BENCHMARK_LATENCY_MS`); empty without `--latency` |
+  | `launch` | how the browser was launched, above |
+  | `browser_binary` | `BENCHMARK_CHROME`; empty when the library chose its own browser |
+  | `round` | `BENCHMARK_ROUND`, set by the runner |
+  | `position` | the number of browsers the process has started, the warm-up's being 1 |
+  | `navigated_ms`, `next_command_ms` | when the navigation call returned and when one command after it returned, on the client clock, from the page's time origin |
+  | `handler_errors` | errors the handlers caught during the load |
+  | `outcome` | `loaded`, or `failed` on a row the runner writes for a load that failed |
 
 - **Request lines** go to a second file beside the first, its name ending `.requests.tsv` in place of
   `.tsv`: one line per request per load, with `run`, `load`, `library`, `test`, `site`, `source`
@@ -237,30 +266,65 @@ document request.
   test records it). Handler lines are in the order the handler was called. Every request is listed,
   including those after the load event.
 - **The runner.** From `dotnet/`, `dotnet run benchmark.cs -- [rounds] [site or scenario ...]` builds the
-  three projects, serves the control page, and runs every benchmark test in all three, round by round
-  (5 rounds unless given), or only those of the scenarios and sites given (`control/` for the control page).
-  Each run is one file in `.local/research/network-handler-perf-data/` (`--data` changes it), and the
-  runner prints the viewports the rows report, then, per scenario and site, each variant's median, range and number of loads by library,
-  as a raw time and as the difference from that library's `LogTest.Baseline` on that site in the same
-  run, then the same for `finish_ms` where the scenario has it, and the request counts. It
-  then prints, per test and site, the URLs started before the load event that are in only one of the
+  three projects into a directory of its own (so they can be rebuilt while it runs), serves the control
+  page, and runs every benchmark test in all three, round by round (5 rounds unless given), or only those
+  of the scenarios and sites given (`control/` for the control page). Each run is one file in
+  `.local/research/network-handler-perf-data/` (`--data` changes it), with its request lines, errors,
+  launch records (`.launches.jsonl`), the test results of each process (`.trx/`) and its metadata
+  (`.meta.json`) beside it.
+  - **One browser.** The runner needs `BENCHMARK_CHROME` (or `--chrome <binary>`) to name a Chrome for
+    Testing binary, and finds the chromedriver of the same version under `~/.cache/selenium/chromedriver/`
+    unless `BENCHMARK_CHROMEDRIVER` names one. It refuses to run without both, and downloads nothing.
+  - **Order.** Locally a round runs Selenium, Playwright, Dramaturge and Dramaturge through chromedriver
+    (`Dramaturge-cd` in the tables), each in its own process; on a grid the first three. The order
+    rotates by one each round, and MSTest shuffles the tests within each process
+    (`MSTest.RandomizeTestOrder`) with a seed that changes by round, library and latency and is in the
+    metadata. Every process starts with the warm-up load.
+  - **No load goes missing.** The runner reads each process's test results, and for every test that
+    failed it writes a row with `outcome` `failed` and the error to the errors file. Per scenario and
+    site it prints, for each variant and library, the loads present against the loads expected (one per
+    round, at each latency), and how many failed (`f`) or had handler errors (`e`).
+  - **A quiet machine.** At the start, at each round and at the end the runner records the load average,
+    and the drivers, grids, proxies and test browsers it did not start. A test browser is a browser
+    process started with automation flags or from a test build; it is active when its processes use 5%
+    CPU or more, or it is under 10 minutes old, so browsers left idle by old runs are recorded and
+    ignored. The runner refuses to start while someone else's test browsers are active, unless given
+    `--busy`.
+  - **Metadata.** `.meta.json` holds the command line, the repository's commit and whether the tree was
+    clean, the machine, OS, .NET, library, browser, chromedriver, grid and Toxiproxy versions, every
+    process's seed, time and result, the machine records, the first launch record of each library and
+    launch, the warm-up time in all, failed loads and the grid's leaked sessions.
+
+  The runner prints the viewports the rows report and how their browsers were launched, then, per
+  scenario and site, the loads, each variant's median, range and number of loads by library, as a raw
+  time and as the difference from that library's `LogTest.Baseline` on that site in the same run, then
+  the same for `finish_ms` where the scenario has it and for `next_command_ms`, and the request counts.
+  It then prints, per test and site, the URLs started before the load event that are in only one of the
   handler's list and the page's, or that the handler saw but the browser did not hold, with the number
   of loads for each library. Runs written before the counts were cut show `-` for them.
   `dotnet run benchmark.cs -- <data directory>` prints the same for every run in it, one line per run.
   `--grid <url>` (or `SELENIUM_REMOTE_URL` already set) runs every test on that grid: the run's name ends
   `-grid`, and the runner prints where the rows' browsers were started. The grid is started separately,
-  for example `java -jar selenium-server-<version>.jar standalone --host 127.0.0.1 --selenium-manager true`.
-  On a grid all three libraries drive the grid's Chrome, so Playwright does not use its bundled Chromium.
-  `--latency <ms>[,<ms>...]` measures what distance from the grid costs. The runner starts a grid from the
-  jar `SELENIUM_SERVER_JAR` names and [Toxiproxy](https://github.com/Shopify/toxiproxy) (`toxiproxy-server`
-  on the `PATH`) in front of it, both on this machine, and runs every round once at each latency, a fixed
-  delay of half the value in each direction; `0` goes through the proxy with no delay. The grid is
-  started with `--grid-url` set to the proxy's address, so each session's WebSocket (BiDi or CDP) goes
-  through the proxy as well as its HTTP commands. The run's name ends `-latency`, the two servers' output
-  is in a `.servers.log` file beside the rows, and each table line is one variant at one latency. With
-  more than one latency the runner also fits each variant's time against the latency: the slope is the
-  number of round trips the load waited on, and the time at no latency is the rest. The page's timings
-  are taken in the browser, so only what makes the browser wait for the test shows as a slope.
+  for example `java -jar selenium-server-<version>.jar standalone --host 127.0.0.1 --selenium-manager true`,
+  and its browser is whatever it was configured with.
+  `--latency [<ms>[,<ms>...]]` measures what distance from the grid costs, at 0, 50, 100 and 150 ms unless
+  given. The runner starts a grid from the jar `SELENIUM_SERVER_JAR` names and
+  [Toxiproxy](https://github.com/Shopify/toxiproxy) (`toxiproxy-server` on the `PATH`) in front of it,
+  both on this machine, and runs every round once at each latency, a fixed delay of half the value in
+  each direction; `0` goes through the proxy with no delay. The grid is started with `--grid-url` set
+  to the proxy's address, so each session's WebSocket (BiDi or CDP) goes through the proxy as well as
+  its HTTP commands, and with a node configuration (`.grid.toml`) that starts the `BENCHMARK_CHROME`
+  binary with its chromedriver for every session and has 100 slots. The grid fails to delete a session
+  after Playwright has closed the browser itself, and the slot stays taken until the session's 300 s
+  timeout; the slots keep that from blocking a load, and the metadata counts those sessions. The run's
+  name ends `-latency`, the two servers' output is in a `.servers.log` file beside the rows, and each
+  table line is one variant at one latency. The runner also fits each variant's time against the
+  latency over the latencies above 0: the slope is the number of round trips the load waited on, and
+  the time it projects to no latency is the rest. Toxiproxy adds a few ms to each trip once a toxic is
+  in place, so the 0 ms point, which has none, is left out of the fit and shown in the time tables. Each
+  fit is printed with the median and range of the slopes of single rounds, and the slope between each
+  pair of neighbouring latencies' medians, which shows how straight the line is. The page's timings are
+  taken in the browser, so only what makes the browser wait for the test shows as a slope.
 
 ## Running
 

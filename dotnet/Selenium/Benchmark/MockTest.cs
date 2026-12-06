@@ -86,13 +86,15 @@ public class MockTest : DriverTest
         });
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
         var shown = JsonSerializer.Deserialize<Shown>((await context.Script.CallFunctionAsync<string>(ReadFruits, awaitPromise: true))!, JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
-        BenchmarkRow.Append(TestContext, site, page!, log, holds, shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page!, log, holds, shown.Delivered, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     [TestMethod]
@@ -130,13 +132,15 @@ public class MockTest : DriverTest
         });
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
         var shown = JsonSerializer.Deserialize<Shown>((await context.Script.CallFunctionAsync<string>(ReadFruits, awaitPromise: true))!, JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
-        BenchmarkRow.Append(TestContext, site, page!, log, holds, shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page!, log, holds, shown.Delivered, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     private sealed record Shown(string[] Fruits, double? Delivered);

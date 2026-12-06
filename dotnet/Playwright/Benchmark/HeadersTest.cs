@@ -56,10 +56,12 @@ public class HeadersTest : BrowserTest
         });
 
         await Page.GotoAsync(site);
+        var navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        var nextCommand = BenchmarkRow.Now();
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
-        BenchmarkRow.Append(TestContext, site, page, log, holds);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     [TestMethod]
@@ -91,10 +93,12 @@ public class HeadersTest : BrowserTest
         });
 
         await Page.GotoAsync(site);
+        var navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        var nextCommand = BenchmarkRow.Now();
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
-        BenchmarkRow.Append(TestContext, site, page, log, holds);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     [TestMethod]
@@ -127,9 +131,11 @@ public class HeadersTest : BrowserTest
         });
 
         await Page.GotoAsync(site);
+        var navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        var nextCommand = BenchmarkRow.Now();
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
-        BenchmarkRow.Append(TestContext, site, page, log, holds);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 }

@@ -51,9 +51,12 @@ public class LogTest : DriverTest
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        BenchmarkRow.Append(TestContext, site, page!, [], []);
+        BenchmarkRow.Append(TestContext, site, page!, [], [], navigated: navigated, nextCommand: nextCommand);
     }
 
     [TestMethod]
@@ -76,9 +79,12 @@ public class LogTest : DriverTest
         await using var logger = await bidi.Network.ResponseCompleted.SubscribeAsync(e => log.Enqueue((e.Request.Method, e.Request.Url, (int)e.Response.Status, null, e.Timestamp.ToUnixTimeMilliseconds())));
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        BenchmarkRow.Append(TestContext, site, page!, log, []);
+        BenchmarkRow.Append(TestContext, site, page!, log, [], navigated: navigated, nextCommand: nextCommand);
     }
 
     [TestMethod]
@@ -118,9 +124,11 @@ public class LogTest : DriverTest
         });
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
-        BenchmarkRow.Append(TestContext, site, page!, log, holds);
+        BenchmarkRow.Append(TestContext, site, page!, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 }

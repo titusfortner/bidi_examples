@@ -79,13 +79,15 @@ public class MockTest : BrowserTest
         });
 
         await Page.GotoAsync(site);
+        var navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        var nextCommand = BenchmarkRow.Now();
         var page = await Page.EvaluateAsync<string>(ReadPage);
         var shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
-        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     [TestMethod]
@@ -115,13 +117,15 @@ public class MockTest : BrowserTest
         });
 
         await Page.GotoAsync(site);
+        var navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        var nextCommand = BenchmarkRow.Now();
         var page = await Page.EvaluateAsync<string>(ReadPage);
         var shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
-        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     [TestMethod]
@@ -152,13 +156,15 @@ public class MockTest : BrowserTest
         });
 
         await Page.GotoAsync(site);
+        var navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        var nextCommand = BenchmarkRow.Now();
         var page = await Page.EvaluateAsync<string>(ReadPage);
         var shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
         Assert.IsNotNull(shown.Delivered);
-        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     private sealed record Shown(string[] Fruits, double? Delivered);

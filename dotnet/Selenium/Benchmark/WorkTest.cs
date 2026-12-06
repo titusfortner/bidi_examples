@@ -72,13 +72,15 @@ public class WorkTest : DriverTest
         });
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page!);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
-        BenchmarkRow.Append(TestContext, site, page!, log, [], last, work, finished);
+        BenchmarkRow.Append(TestContext, site, page!, log, [], last, work, finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     [TestMethod]
@@ -127,13 +129,15 @@ public class WorkTest : DriverTest
         });
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page!);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
-        BenchmarkRow.Append(TestContext, site, page!, log, holds, last, work, finished);
+        BenchmarkRow.Append(TestContext, site, page!, log, holds, last, work, finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     private static async Task DoAsync(string work, StreamWriter file, string url, Func<Task>? command)

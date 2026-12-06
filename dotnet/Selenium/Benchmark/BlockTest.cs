@@ -74,10 +74,12 @@ public class BlockTest : DriverTest
         });
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
-        BenchmarkRow.Append(TestContext, site, page!, log, holds);
+        BenchmarkRow.Append(TestContext, site, page!, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
     [TestMethod]
@@ -110,9 +112,11 @@ public class BlockTest : DriverTest
         });
 
         await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        Assert.IsEmpty(errors, string.Join(" | ", errors.Select(error => error.Message)));
-        BenchmarkRow.Append(TestContext, site, page!, log, holds);
+        BenchmarkRow.Append(TestContext, site, page!, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 }
