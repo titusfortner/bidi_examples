@@ -137,14 +137,15 @@ Where a library cannot do a test, the test is absent from that project:
 |---|---|---|
 | `LogTest` | log every request: `Observe`, or `Intercept` and continue | none |
 | `BlockTest` | fail requests to 20 tracker, ad and image hosts of the news page: `Narrow` (the browser stops only those hosts) or `Universal` (it stops every request and the handler matches the host) | `Predicate` in Selenium and Dramaturge (below) |
-| `MockTest` | answer the demo page's fruits request with a stub: `Narrow` or `Universal` | `Predicate` in Selenium and Dramaturge |
-| `HeadersTest` | add a header to every request to the site's own host: `Narrow` or `Universal` | `Predicate` in Selenium and Dramaturge |
+| `MockTest` | answer the demo page's fruits request with a stub: `Narrow` or `Universal` | `Predicate` in Selenium |
+| `HeadersTest` | add a header to every request to the site's own host: `Narrow` or `Universal` | `Predicate` in Selenium |
+| `MatchTest` | add a header to `m` of the control page's 200 requests, those to `localhost` rather than `127.0.0.1`: `Narrow` or `Universal`, checked by the page | `Predicate` in Selenium |
 | `WaitTest` | wait for one response during the load: `Observe` with the library's own wait, or `Intercept` it in the response phase and let it through | Dramaturge `Intercept`: Dramaturge has no response-phase interception |
 | `WorkTest` | a handler doing work on every request, as each library dispatches it: `Observe` or `Intercept`, with the work as the variant | Dramaturge `Observe`: `Page` has no request event and `NetworkTrafficMonitor` has no per-request callback |
 
 `LogTest` runs on all five sites and on the control page, `BlockTest` on the news page, `MockTest` and `WaitTest` on the demo
-page, `HeadersTest` on the article and the demo page, and `WorkTest` on the article, the news page and
-the request burst page.
+page, `HeadersTest` on the article and the demo page, `MatchTest` on `burst/200?match=1` and `?match=10`,
+and `WorkTest` on the article, the news page and the control page's bursts.
 
 **The control page** is served by the runner on this machine, at `http://127.0.0.1:8740/control/` (the runner stops if the port is taken), so
 that two loads are the same page and its own network time is near zero. It has two shapes, with the
@@ -153,21 +154,28 @@ requests together, and `chain/{n}`, a document with one script whose response ad
 so they are requested one after another. Every request is same-origin, each script has its own URL, every
 response has `Cache-Control: no-store`, and the load event waits for all `n`. `?data={k}` adds `k` images
 with `data:` URLs, which Selenium and Dramaturge's monitor report to handlers and Playwright does not.
-`LogTest` loads both shapes at 10, 50 and 200. `dotnet run benchmark.cs -- --serve` serves it alone, for
+A third shape, `waves/{d}/{w}`, has `w` scripts in its HTML, and the last of each wave to run adds the
+next `w`, `d` waves in all, so requests come `w` at a time. `?match={m}` asks for a burst's first `m`
+scripts from `localhost` instead, and a script sent with an `X-Benchmark` header records its host in
+`window.benchmarkHeaders`. `LogTest` loads bursts and chains at 10, 50 and 200, waves at 5x20, 5x40 and
+10x20, and `burst/10?data=200`. `dotnet run benchmark.cs -- --serve` serves it alone, for
 running a test by hand.
 
 `Narrow` is a different mechanism in each library: Selenium puts URL patterns on the intercept and
 Dramaturge a `filter:` on the route, so the browser stops only the matches, while Playwright's server
 stops every request in the browser and forwards only those matching a glob route to the client.
-`Predicate` is Playwright only: a route with a condition on the URL, which Playwright asks about every
-request, so every request makes the trip to the client as in `Universal`. In Selenium a condition on
-the URL is the handler's own check, and a Dramaturge route's condition always runs in the client, so in
-both it is the `Universal` test. Where a route's condition rejects requests (Dramaturge's routes,
-Playwright's `Predicate`), the library continues them without calling the handler, so the condition logs
-each request.
+`Universal` means the same in all three: every request is held and the handler itself decides, continuing
+the ones it does not change. `Predicate` is a route with a condition on the URL, in Playwright and
+Dramaturge: every request still makes the trip to the client, but the library asks the condition and
+continues the requests it rejects without calling the handler, so the condition logs each request.
+Selenium has no condition apart from the handler, so it has no `Predicate`. Selenium's `Narrow` handler
+is still called for every request, because its `BeforeRequestSent` subscription is session-wide; it
+returns at once for requests the browser did not hold, so `requests_seen` and `requests_held` differ.
 
 `WorkTest`'s variants are `blocking` (append a line to a file, flush it, then `Thread.Sleep(20)`),
-`awaited` (`Task.Delay(20)`) and `command` (read the page's title from the browser). Playwright calls a
+`awaited` (`Task.Delay(20)`) and `command` (read the page's title from the browser). On the control page
+the work is timed: `awaited-{t}` waits `t` with `Task.Delay` and `computing-{t}` keeps a thread busy for
+`t`, at 20 ms, 1 s and 5 s. Playwright calls a
 handler on its dispatcher thread and holds it until the handler's first `await`, so it also has
 `blocking-after-await`, the same work after `await Task.Yield()`; its `blocking` holds the dispatcher, as
 the other two libraries' `blocking` runs at the handler's start. In Selenium and Dramaturge a command
@@ -284,7 +292,8 @@ document request.
     unless `BENCHMARK_CHROMEDRIVER` names one. It refuses to run without both, and downloads nothing.
   - **Order.** Locally a round runs Selenium, Selenium in a new user context (`Selenium-uc` in the
     tables), Playwright, Dramaturge and Dramaturge through chromedriver (`Dramaturge-cd`), each in its
-    own process; on a grid Selenium, Playwright and Dramaturge. The order
+    own process; on a grid Selenium, Playwright and Dramaturge. `--runners Selenium,Playwright,...`
+    keeps only those named. The order
     is shuffled for each round and latency with a fixed seed (rotating it would keep every library
     behind the same one), and MSTest shuffles the tests within each process
     (`MSTest.RandomizeTestOrder`) with a seed that changes by round, library and latency and is in the

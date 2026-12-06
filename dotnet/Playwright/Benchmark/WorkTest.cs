@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 
 namespace Playwright.Benchmark;
 
@@ -40,6 +41,19 @@ public class WorkTest : BrowserTest
     [DataRow("https://github.com/SeleniumHQ/selenium", "blocking-after-await")]
     [DataRow("https://github.com/SeleniumHQ/selenium", "awaited")]
     [DataRow("https://github.com/SeleniumHQ/selenium", "command")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "awaited-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50", "awaited-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/200", "awaited-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "awaited-1s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50", "awaited-1s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "awaited-5s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "computing-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50", "computing-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/200", "computing-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "computing-1s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50", "computing-1s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "computing-5s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10?data=200", "awaited-20ms")]
     public async Task Observe(string site, string work)
     {
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
@@ -90,6 +104,19 @@ public class WorkTest : BrowserTest
     [DataRow("https://github.com/SeleniumHQ/selenium", "blocking-after-await")]
     [DataRow("https://github.com/SeleniumHQ/selenium", "awaited")]
     [DataRow("https://github.com/SeleniumHQ/selenium", "command")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "awaited-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50", "awaited-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/200", "awaited-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "awaited-1s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50", "awaited-1s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "awaited-5s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "computing-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50", "computing-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/200", "computing-20ms")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "computing-1s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/50", "computing-1s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10", "computing-5s")]
+    [DataRow("http://127.0.0.1:8740/control/burst/10?data=200", "awaited-20ms")]
     public async Task Intercept(string site, string work)
     {
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
@@ -151,6 +178,19 @@ public class WorkTest : BrowserTest
             case "command" when command is not null:
                 await command();
                 break;
+            default:
+                var timed = Regex.Match(work, @"^(awaited|computing)-(\d+)(ms|s)$");
+                if (!timed.Success) break;
+                var duration = TimeSpan.FromMilliseconds(int.Parse(timed.Groups[2].Value) * (timed.Groups[3].Value == "s" ? 1000 : 1));
+                if (timed.Groups[1].Value == "awaited")
+                {
+                    await Task.Delay(duration);
+                    break;
+                }
+                for (var until = Stopwatch.GetTimestamp() + (long)(duration.TotalSeconds * Stopwatch.Frequency); Stopwatch.GetTimestamp() < until;)
+                {
+                }
+                break;
         }
     }
 
@@ -177,7 +217,7 @@ public class WorkTest : BrowserTest
         var last = -1;
         while (quiet.Elapsed < TimeSpan.FromSeconds(1))
         {
-            if (total.Elapsed > TimeSpan.FromSeconds(60)) Assert.Fail($"handlers still running after 60 s: {done()} of {called()} returned");
+            if (total.Elapsed > TimeSpan.FromSeconds(240)) Assert.Fail($"handlers still running after 240 s: {done()} of {called()} returned");
             var count = called();
             if (count != last || done() < count)
             {

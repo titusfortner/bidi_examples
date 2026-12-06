@@ -24,6 +24,7 @@ var sites = new List<string>();
 string? report = null;
 var serve = false;
 var busy = false;
+string[]? only = null;
 string? grid = Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL");
 string? chrome = Environment.GetEnvironmentVariable("BENCHMARK_CHROME");
 int[] latencies = [];
@@ -34,6 +35,7 @@ for (var i = 0; i < args.Length; i++)
     else if (args[i] == "--grid") grid = args[++i];
     else if (args[i] == "--chrome") chrome = args[++i];
     else if (args[i] == "--busy") busy = true;
+    else if (args[i] == "--runners") only = args[++i].Split(',');
     else if (args[i] == "--latency") latencies = i + 1 < args.Length && Regex.IsMatch(args[i + 1], @"^\d+(,\d+)*$") ? [.. args[++i].Split(',').Select(int.Parse)] : [0, 50, 100, 150];
     else if (args[i] == "--serve") serve = true;
     else if (int.TryParse(args[i], out var count)) rounds = count;
@@ -164,6 +166,7 @@ var runners = new List<(string Key, string Library, string Launch, Dictionary<st
 if (grid is null && latencies.Length == 0) runners.Add(("Dramaturge-cd", "Dramaturge", "chromedriver", new() { ["BENCHMARK_DRAMATURGE_LAUNCH"] = "chromedriver" }));
 // Selenium loads in the session's default user context, Playwright and Dramaturge in a new one; Selenium-uc is Selenium in a new one.
 if (grid is null && latencies.Length == 0) runners.Insert(1, ("Selenium-uc", "Selenium", "chromedriver", new() { ["BENCHMARK_SELENIUM_USER_CONTEXT"] = "new" }));
+if (only is not null) runners.RemoveAll(runner => !only.Contains(runner.Key));
 
 var servers = new List<Process>();
 using var http = new HttpClient();
@@ -467,6 +470,7 @@ HttpListener ServeControlPage()
 {
     var listener = new HttpListener();
     listener.Prefixes.Add($"http://127.0.0.1:{controlPort}/");
+    listener.Prefixes.Add($"http://localhost:{controlPort}/");
     try
     {
         listener.Start();
@@ -493,18 +497,29 @@ HttpListener ServeControlPage()
     return listener;
 }
 
-// /control/burst/{n}: n scripts in the document. /control/chain/{n}: n scripts, each adding the next. ?data={k} adds k data: URL images.
+// /control/burst/{n}: n scripts in the document. /control/chain/{n}: n scripts, each adding the next. /control/waves/{d}/{w}: w scripts in
+// the document, and when all w of a wave have run, the last adds the next wave's w, d waves in all. ?data={k} adds k data: URL images.
+// ?match={m} on a burst asks for its first m scripts from localhost instead of 127.0.0.1, and a script sent with an X-Benchmark header
+// records the host it was sent to in window.benchmarkHeaders.
 static void AnswerControlPage(HttpListenerContext context)
 {
     var path = context.Request.Url!.AbsolutePath.Trim('/').Split('/');
     var dataUrls = int.TryParse(context.Request.QueryString["data"], out var k) ? k : 0;
+    var matched = int.TryParse(context.Request.QueryString["match"], out var m) ? m : 0;
+    var marked = context.Request.Headers["X-Benchmark"] is null ? "" : $"(window.benchmarkHeaders ??= []).push('{context.Request.Url.Authority}');";
     var (type, body) = path switch
     {
         ["control", "burst", var n] when int.TryParse(n, out var count) =>
-            ("text/html", Document($"burst {count}", string.Concat(Enumerable.Range(1, count).Select(i => $"<script src=\"/control/burst/{count}/{i}.js\"></script>")))),
+            ("text/html", Document($"burst {count}", string.Concat(Enumerable.Range(1, count).Select(i => $"<script src=\"{(i <= matched ? $"http://localhost:{context.Request.Url.Port}" : "")}/control/burst/{count}/{i}.js\"></script>")))),
         ["control", "chain", var n] when int.TryParse(n, out var count) =>
             ("text/html", Document($"chain {count}", count > 0 ? $"<script src=\"/control/chain/{count}/1.js\"></script>" : "")),
-        ["control", "burst", _, var name] when name.EndsWith(".js") => ("text/javascript", ""),
+        ["control", "waves", var d, var w] when int.TryParse(d, out var depth) && int.TryParse(w, out var width) =>
+            ("text/html", Document($"waves {depth} x {width}", string.Concat(Enumerable.Range(1, width).Select(i => $"<script src=\"/control/waves/{depth}/{width}/1-{i}.js\"></script>")))),
+        ["control", "waves", var d, var w, var name] when int.TryParse(d, out var depth) && int.TryParse(w, out var width) && int.TryParse(name.Split('-')[0], out var wave) =>
+            ("text/javascript", wave >= depth ? "" :
+                $"(window.benchmarkWaves ??= {{}})[{wave}] = (window.benchmarkWaves[{wave}] ?? 0) + 1; if (window.benchmarkWaves[{wave}] === {width}) for (let i = 1; i <= {width}; i++) " +
+                $"document.head.append(Object.assign(document.createElement('script'), {{ src: '/control/waves/{depth}/{width}/{wave + 1}-' + i + '.js' }}));"),
+        ["control", "burst", _, var name] when name.EndsWith(".js") => ("text/javascript", marked),
         ["control", "chain", var n, var name] when int.TryParse(n, out var count) && int.TryParse(name.Replace(".js", ""), out var i) =>
             ("text/javascript", i < count ? $"document.head.append(Object.assign(document.createElement('script'), {{ src: '/control/chain/{count}/{i + 1}.js' }}));" : ""),
         _ => ("", ""),

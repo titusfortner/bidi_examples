@@ -5,8 +5,7 @@ using WebDriverBiDi.Network;
 
 namespace DramaturgeExamples.Benchmark;
 
-// The route's condition logs every request the browser held: requests it rejects never reach the handler.
-// No Predicate test: a route's condition always runs in the client, so a predicate route is the Universal test.
+// Predicate matches in the route's condition, which logs every request: Dramaturge continues those it rejects without calling the handler.
 [TestClass]
 [BenchmarkOnly]
 public class MockTest : NewBrowserPageTest
@@ -90,6 +89,43 @@ public class MockTest : NewBrowserPageTest
     [TestMethod]
     [DataRow("https://demo.playwright.dev/api-mocking/")]
     public async Task Universal(string site)
+    {
+        ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)> log = new();
+        ConcurrentQueue<(double Started, TimeSpan Hold)> holds = new();
+        ConcurrentQueue<Exception> errors = new();
+        await Page.RouteAsync(_ => true, async route =>
+        {
+            log.Enqueue((route.Request.Method, route.Request.Url, null, true, route.Request.Timings.TimeOrigin));
+            long start = Stopwatch.GetTimestamp();
+            try
+            {
+                if (route.Request.Url == Fruits)
+                    await route.FulfillAsync(200, Stub, new Dictionary<string, string> { ["Content-Type"] = "application/json" });
+                else
+                    await route.ContinueAsync();
+                holds.Enqueue((route.Request.Timings.TimeOrigin, Stopwatch.GetElapsedTime(start)));
+            }
+            catch (Exception exception)
+            {
+                errors.Enqueue(exception);
+            }
+        });
+
+        await Page.NavigateAsync(site);
+        double navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        double nextCommand = BenchmarkRow.Now();
+        string page = await Page.EvaluateAsync<string>(ReadPage);
+        Shown shown = JsonSerializer.Deserialize<Shown>(await Page.EvaluateAsync<string>(ReadFruits), JsonSerializerOptions.Web)!;
+
+        CollectionAssert.Contains(shown.Fruits, "Benchmark Fruit");
+        Assert.IsNotNull(shown.Delivered);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, shown.Delivered, navigated: navigated, nextCommand: nextCommand, errors: errors);
+    }
+
+    [TestMethod]
+    [DataRow("https://demo.playwright.dev/api-mocking/")]
+    public async Task Predicate(string site)
     {
         ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)> log = new();
         ConcurrentQueue<(double Started, TimeSpan Hold)> holds = new();
