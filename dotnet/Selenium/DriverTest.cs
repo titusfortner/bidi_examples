@@ -51,6 +51,7 @@ public abstract class DriverTest
                 }
                 // The benchmark runner pins one Chrome for Testing build and its chromedriver for all three libraries.
                 if (Environment.GetEnvironmentVariable("BENCHMARK_CHROME") is { } binary) chrome.BinaryLocation = binary;
+                if (Environment.GetEnvironmentVariable("BENCHMARK_CHROME_ARGS") is { } extra) chrome.AddArguments(extra.Split(' ', StringSplitOptions.RemoveEmptyEntries));
                 Driver = Environment.GetEnvironmentVariable("BENCHMARK_CHROMEDRIVER") is { } chromedriver
                     ? new ChromeDriver(ChromeDriverService.CreateDefaultService(Path.GetDirectoryName(chromedriver)!, Path.GetFileName(chromedriver)), chrome)
                     : new ChromeDriver(chrome);
@@ -60,6 +61,14 @@ public abstract class DriverTest
         // Playwright's default viewport, so a page lays out and loads the same in all three projects.
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
+        // Tests use the first top-level context, so a tab in a new user context replaces the default one.
+        if (BenchmarkRow.UserContext == "new")
+        {
+            var user = (await bidi.Browser.CreateUserContextAsync()).UserContext;
+            var tab = (await bidi.BrowsingContext.CreateAsync(ContextType.Tab, new() { UserContext = user })).Context;
+            await context.CloseAsync();
+            context = tab;
+        }
         await context.SetViewportAsync(new() { Viewport = new Viewport(1280, 720) });
     }
 
@@ -92,7 +101,7 @@ public static class BenchmarkWarmUp
             await using var bidi = await test.Browser.AsBiDiAsync();
             var browsingContext = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
             await browsingContext.NavigateAsync(BenchmarkRow.WarmUpUrl, new() { Wait = ReadinessState.Complete }, test.Timeout);
-            BenchmarkRow.RecordLaunch(clock.Elapsed, null);
+            BenchmarkRow.RecordLaunch(clock.Elapsed, null, await browsingContext.Script.EvaluateAsync<string>(BenchmarkRow.PageSettings, awaitPromise: false));
         }
         catch (Exception exception)
         {
@@ -143,7 +152,7 @@ public sealed class BenchmarkOnlyAttribute : ConditionBaseAttribute
 
 public static class BenchmarkRow
 {
-    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport\tgrid\tlatency_ms\tlaunch\tbrowser_binary\tround\tposition\tnavigated_ms\tnext_command_ms\thandler_errors\toutcome";
+    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport\tgrid\tlatency_ms\tlaunch\tbrowser_binary\tround\tposition\tnavigated_ms\tnext_command_ms\thandler_errors\toutcome\tuser_context";
 
     public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator\tstarted_ms\tbefore_load\tfinished_ms";
 
@@ -155,6 +164,10 @@ public static class BenchmarkRow
     public static int Position { get; set; }
 
     public static string Launch => Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is null ? "chromedriver" : "grid";
+
+    public static string UserContext => Environment.GetEnvironmentVariable("BENCHMARK_SELENIUM_USER_CONTEXT") ?? "default";
+
+    public const string PageSettings = "(() => JSON.stringify({ devicePixelRatio, colorScheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', language: navigator.language, viewport: innerWidth + 'x' + innerHeight, userAgent: navigator.userAgent }))()";
 
     public static double Now() => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds;
 
@@ -204,6 +217,7 @@ public static class BenchmarkRow
             Since(nextCommand),
             (errors?.Count ?? 0).ToString(CultureInfo.InvariantCulture),
             "loaded",
+            UserContext,
         ];
         if (!File.Exists(path)) File.AppendAllText(path, Header + "\n");
         File.AppendAllText(path, string.Join('\t', fields) + "\n");
@@ -254,7 +268,7 @@ public static class BenchmarkRow
     public static string OneLine(Exception error) => $"{error.GetType().Name}: {error.Message}".ReplaceLineEndings(" / ").Replace('\t', ' ');
 
     // Writes the command lines of the browser and driver processes the warm-up load started, once per process.
-    public static void RecordLaunch(TimeSpan warmUp, Exception? error)
+    public static void RecordLaunch(TimeSpan warmUp, Exception? error, string? page = null)
     {
         if (Environment.GetEnvironmentVariable("BENCHMARK_LAUNCHES") is not { } path) return;
         var root = int.TryParse(Environment.GetEnvironmentVariable("BENCHMARK_GRID_PID"), out var gridPid) ? gridPid : Environment.ProcessId;
@@ -264,6 +278,8 @@ public static class BenchmarkRow
             ["round"] = Environment.GetEnvironmentVariable("BENCHMARK_ROUND") ?? "",
             ["library"] = "Selenium",
             ["launch"] = Launch,
+            ["user_context"] = UserContext,
+            ["page"] = page is null ? null : JsonNode.Parse(page),
             ["browser_binary"] = Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? "",
             ["warm_up_ms"] = Math.Round(warmUp.TotalMilliseconds),
             ["error"] = error is null ? null : OneLine(error),

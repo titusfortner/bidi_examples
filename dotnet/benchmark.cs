@@ -14,9 +14,9 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport\tgrid\tlatency_ms\tlaunch\tbrowser_binary\tround\tposition\tnavigated_ms\tnext_command_ms\thandler_errors\toutcome";
+const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport\tgrid\tlatency_ms\tlaunch\tbrowser_binary\tround\tposition\tnavigated_ms\tnext_command_ms\thandler_errors\toutcome\tuser_context";
 const string ErrorsHeader = "run\tload\tlibrary\ttest\tsite\terror";
-string[] keys = ["Selenium", "Playwright", "Dramaturge", "Dramaturge-cd"];
+string[] keys = ["Selenium", "Selenium-uc", "Playwright", "Dramaturge", "Dramaturge-cd"];
 
 var rounds = 5;
 var scenarios = new List<string>();
@@ -162,6 +162,8 @@ var runners = new List<(string Key, string Library, string Launch, Dictionary<st
     ("Dramaturge", "Dramaturge", grid is null && latencies.Length == 0 ? "websocket" : "grid", []),
 };
 if (grid is null && latencies.Length == 0) runners.Add(("Dramaturge-cd", "Dramaturge", "chromedriver", new() { ["BENCHMARK_DRAMATURGE_LAUNCH"] = "chromedriver" }));
+// Selenium loads in the session's default user context, Playwright and Dramaturge in a new one; Selenium-uc is Selenium in a new one.
+if (grid is null && latencies.Length == 0) runners.Insert(1, ("Selenium-uc", "Selenium", "chromedriver", new() { ["BENCHMARK_SELENIUM_USER_CONTEXT"] = "new" }));
 
 var servers = new List<Process>();
 using var http = new HttpClient();
@@ -236,8 +238,6 @@ try
         roundChecks.Add((JsonNode)check);
         var active = (JsonArray)check["active_test_browsers"]!;
         Console.WriteLine($"round {round}/{rounds}: load average {check["load_average"]}{(active.Count > 0 ? $", {active.Count} active test browsers not started by this runner" : "")}");
-        // Library order rotates by round, and MSTest shuffles the tests of each process with a seed that changes by round.
-        var order = runners.Skip((round - 1) % runners.Count).Concat(runners.Take((round - 1) % runners.Count)).ToList();
         for (var latencyIndex = 0; latencyIndex < Math.Max(1, latencies.Length); latencyIndex++)
         {
             var at = "";
@@ -262,6 +262,9 @@ try
                 Console.WriteLine($"round {round}/{rounds} {at}a status request to the grid takes {Median(trips):F0} ms");
             }
 
+            // A seeded shuffle for each round and latency, so no library always follows the same one; MSTest shuffles each process's tests too.
+            var shuffle = new Random(round * 100 + latencyIndex);
+            var order = runners.OrderBy(_ => shuffle.Next()).ToList();
             foreach (var runner in order)
             {
                 var seed = round * 100 + latencyIndex * 10 + runners.IndexOf(runner) + 1;
@@ -327,7 +330,8 @@ Console.WriteLine($"machine: load average {meta["machine_at_start"]!["load_avera
 Console.WriteLine($"warm-up loads: {meta["warm_up_ms_total"]} ms in all; failed loads: {failed}" +
     (meta["grid_sessions_not_deleted"] is { } leaked ? $"; grid sessions the grid failed to delete: {leaked}" : ""));
 Console.WriteLine($"metadata in {Beside(".meta.json")}");
-foreach (var launch in (JsonArray)meta["launches"]!) Console.WriteLine($"launch: {launch!["library"]} {launch["launch"]}: {Shorten(string.Join(" <- ", ((JsonArray)launch["processes"]!).Select(process => Path.GetFileName(((string)process!["command"]!).Split(" --")[0]))), 200)}");
+foreach (var launch in (JsonArray)meta["launches"]!) Console.WriteLine($"page settings: {launch!["library"]} {launch["launch"]} {launch["user_context"]} user context: {launch["page"]}");
+foreach (var launch in (JsonArray)meta["launches"]!) Console.WriteLine($"launch: {launch!["library"]} {launch["launch"]} {launch["user_context"]}: {Shorten(string.Join(" <- ", ((JsonArray)launch["processes"]!).Select(process => Path.GetFileName(((string)process!["command"]!).Split(" --")[0]))), 200)}");
 Console.WriteLine();
 
 var rows = File.Exists(file) ? ReadRows(file).ToList() : [];
@@ -343,7 +347,7 @@ JsonArray Launches()
 {
     if (!File.Exists(Beside(".launches.jsonl"))) return [];
     var records = File.ReadLines(Beside(".launches.jsonl")).Select(line => JsonNode.Parse(line)!.AsObject()).ToList();
-    return [.. records.GroupBy(record => ((string)record["library"]!, (string)record["launch"]!)).Select(group =>
+    return [.. records.GroupBy(record => ((string)record["library"]!, (string)record["launch"]!, (string?)record["user_context"])).Select(group =>
     {
         var first = (JsonObject)group.First().DeepClone();
         first["processes_launched"] = group.Count();
@@ -363,6 +367,7 @@ void AppendFailure((string Key, string Library, string Launch, Dictionary<string
         ["library"] = runner.Library, ["browser"] = runner.Library == "Playwright" ? "chromium" : "chrome", ["test"] = result.Test, ["site"] = result.Site,
         ["grid"] = grid is null ? "" : new Uri(grid).Authority, ["latency_ms"] = latency, ["launch"] = runner.Launch, ["browser_binary"] = chrome,
         ["round"] = round.ToString(CultureInfo.InvariantCulture), ["outcome"] = "failed",
+        ["user_context"] = runner.Environment.GetValueOrDefault("BENCHMARK_SELENIUM_USER_CONTEXT", runner.Library == "Selenium" ? "default" : "new"),
     };
     File.AppendAllText(file, string.Join('\t', header.Split('\t').Select(column => values.GetValueOrDefault(column, ""))) + "\n");
     var errors = Beside(".errors.tsv");
@@ -469,7 +474,7 @@ HttpListener ServeControlPage()
     catch (HttpListenerException exception)
     {
         Console.Error.WriteLine($"control page not served, port {controlPort}: {exception.Message}");
-        return listener;
+        Environment.Exit(1);
     }
     _ = Task.Run(async () =>
     {
@@ -514,7 +519,7 @@ static void AnswerControlPage(HttpListenerContext context)
     response.Close();
 
     string Document(string title, string subresources) =>
-        $"<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body>{subresources}" +
+        $"<!doctype html><html><head><meta charset=\"utf-8\"><script>performance.setResourceTimingBufferSize(100000)</script><title>{title}</title></head><body>{subresources}" +
         string.Concat(Enumerable.Range(1, dataUrls).Select(i => $"<img src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' id='d{i}'/%3E\">")) +
         "</body></html>";
 }
@@ -588,10 +593,16 @@ static IEnumerable<Row> ReadRows(string path) => ReadTsv(path).Select(field =>
     double Number(string name) => double.TryParse(field(name), CultureInfo.InvariantCulture, out var value) ? value : double.NaN;
     double Count(string name) => field("page_requests_total") == "" ? double.NaN : Number(name);
     var test = field("test").Split('.', 2);
-    var key = field("library") == "Dramaturge" && field("launch") == "chromedriver" ? "Dramaturge-cd" : field("library");
+    var key = (field("library"), field("launch"), field("user_context")) switch
+    {
+        ("Dramaturge", "chromedriver", _) => "Dramaturge-cd",
+        ("Selenium", _, "new") => "Selenium-uc",
+        var (library, _, _) => library,
+    };
     return new Row(field("run"), field("load"), key, test[0], test[1], field("site"),
         Number("dom_content_loaded_ms"), Number("load_ms"), Count("page_requests"), Count("requests_seen"), Count("requests_held"), Count("hold_ms"), Number("finish_ms"), field("viewport"), field("grid"), Number("latency_ms"),
-        field("launch"), field("round"), Number("next_command_ms"), double.TryParse(field("handler_errors"), CultureInfo.InvariantCulture, out var errors) ? errors : 0, field("outcome") == "" ? "loaded" : field("outcome"));
+        field("launch"), field("round"), Number("next_command_ms"), double.TryParse(field("handler_errors"), CultureInfo.InvariantCulture, out var errors) ? errors : 0, field("outcome") == "" ? "loaded" : field("outcome"),
+        field("browser_version"), Number("page_requests_total"));
 });
 
 static IEnumerable<Request> ReadRequests(string path) => ReadTsv(path).Where(field => field("before_load") == "true").Select(field =>
@@ -600,9 +611,14 @@ static IEnumerable<Request> ReadRequests(string path) => ReadTsv(path).Where(fie
 void PrintTables(List<Row> rows, bool perRun, Dictionary<(string Key, string Test, string Site, string Latency), int>? expected)
 {
     var libraries = keys.Where(key => rows.Any(row => row.Library == key)).ToArray();
-    const int width = 34;
+    const int width = 44;
     Console.WriteLine("viewport, innerWidth x innerHeight (rows): " + string.Join(", ", rows.Where(row => row.Outcome == "loaded").GroupBy(row => (row.Library, Viewport: row.Viewport == "" ? "not recorded" : row.Viewport))
         .Select(group => $"{group.Key.Library} {group.Key.Viewport} ({group.Count()})")));
+    Console.WriteLine("browser version (rows): " + string.Join(", ", rows.Where(row => row.Outcome == "loaded").GroupBy(row => (row.Library, Version: row.BrowserVersion == "" ? "not recorded" : row.BrowserVersion))
+        .Select(group => $"{group.Key.Library} {group.Key.Version} ({group.Count()})")));
+    // A page's resource timing buffer holds 250 entries unless the page raises it, so a longer list was cut short.
+    if (rows.Where(row => row.PageTotal >= 251).GroupBy(row => (row.Library, row.Site)).ToList() is { Count: > 0 } capped)
+        Console.WriteLine("page's list at the 250-entry resource timing cap (rows): " + string.Join(", ", capped.Select(group => $"{group.Key.Library} {group.Key.Site} ({group.Count()})")));
     Console.WriteLine("browsers started (rows): " + string.Join(", ", rows.GroupBy(row => (row.Library, Where: row.Grid == "" ? $"on this machine ({(row.Launch == "" ? "launch not recorded" : row.Launch)})" : $"by the grid at {row.Grid}"))
         .Select(group => $"{group.Key.Library} {group.Key.Where} ({group.Count()})")));
     Console.WriteLine();
@@ -617,7 +633,7 @@ void PrintTables(List<Row> rows, bool perRun, Dictionary<(string Key, string Tes
         var label = lines.Max(line => $"{line.Variant} {line.Run}".Trim().Length) + 2;
 
         Console.WriteLine($"{group.Key.Scenario} on {group.Key.Site}");
-        Console.WriteLine("loads: present / expected, then f for failed loads (the page did not load) and e for loads with handler errors");
+        Console.WriteLine("loads: present / expected, then f for failed loads (the page did not load), e for loads with handler errors, and ! where libraries have unequal numbers of loads");
         Console.WriteLine("variant".PadRight(label) + string.Concat(libraries.Select(library => library.PadRight(width))));
         foreach (var (variant, run) in lines)
         {
@@ -631,30 +647,31 @@ void PrintTables(List<Row> rows, bool perRun, Dictionary<(string Key, string Tes
                 var failures = loads.Count(row => row.Outcome == "failed");
                 var withErrors = loads.Count(row => row.HandlerErrors > 0);
                 if (loads.Count == 0 && wanted is null or 0) return "-".PadRight(width);
-                return $"{present}{(wanted is int w ? $" / {w}" : "")}{(failures > 0 ? $" {failures}f" : "")}{(withErrors > 0 ? $" {withErrors}e" : "")}".PadRight(width);
+                var unequal = libraries.Select(other => Select(group.Key.Site, other, run, group.Key.Scenario, variant).Count(row => row.Outcome == "loaded")).Distinct().Count() > 1;
+                return $"{(unequal ? "!" : "")}{present}{(wanted is int w ? $" / {w}" : "")}{(failures > 0 ? $" {failures}f" : "")}{(withErrors > 0 ? $" {withErrors}e" : "")}".PadRight(width);
             });
             Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
         }
 
-        Console.WriteLine("loadEventEnd ms: median [min-max] (loads), then median minus that library's LogTest.Baseline load median on this site");
+        Console.WriteLine("loadEventEnd ms: median [min-max] (loads), then minus that library's LogTest.Baseline load in the same round: median [min-max] of the rounds' differences");
         PrintTimes(row => row.Load);
         if (group.Any(row => !double.IsNaN(row.Finish)))
         {
             Console.WriteLine("finish ms, from the same origin as loadEventEnd to the feature's work done (WorkTest: the last handler for a request started before the load event");
-            Console.WriteLine("returned; WaitTest: the test's code has the response; MockTest: the stub's responseEnd in the page): median [min-max] (loads), then median minus that library's LogTest.Baseline load median on this site");
+            Console.WriteLine("returned; WaitTest: the test's code has the response; MockTest: the stub's responseEnd in the page): median [min-max] (loads), then minus the same round's Baseline load as above");
             PrintTimes(row => row.Finish);
         }
         if (group.Any(row => !double.IsNaN(row.NextCommand)))
         {
-            Console.WriteLine("when the test could go on: the client's clock when one command after the navigation returned, ms from the page's time origin, then minus the Baseline load median");
+            Console.WriteLine("when the test could go on: the client's clock when one command after the navigation returned, ms from the page's time origin, then minus the same round's Baseline load");
             PrintTimes(row => row.NextCommand);
         }
 
         var fitted = group.Select(row => row.Latency).Where(latency => latency > 0).Distinct().Count();
         if (fitted > 1)
         {
-            Console.WriteLine("round trips the load waited on: the slope of loadEventEnd ms against round-trip latency ms, least squares over the loads at latencies with a toxic (above 0 ms),");
-            Console.WriteLine("then the time it projects to no latency, the slope of each round's loads as median [min-max], and the slope between each pair of neighbouring latencies' medians");
+            Console.WriteLine("round trips the load waited on: each round's least-squares slope of loadEventEnd ms against round-trip latency ms over the latencies with a toxic (above 0 ms),");
+            Console.WriteLine("as median [min-max] over rounds (rounds), then the median of their projections to no latency, the median of their rms residuals, and the slope between neighbouring latencies' medians");
             PrintFits(row => row.Load);
             if (group.Any(row => !double.IsNaN(row.Finish)))
             {
@@ -683,10 +700,12 @@ void PrintTables(List<Row> rows, bool perRun, Dictionary<(string Key, string Tes
             {
                 var cells = libraries.Select(library =>
                 {
-                    var loads = Select(group.Key.Site, library, run, group.Key.Scenario, variant).Select(time).Where(value => !double.IsNaN(value)).ToList();
+                    var measured = Select(group.Key.Site, library, run, group.Key.Scenario, variant).Where(row => !double.IsNaN(time(row))).ToList();
+                    var loads = measured.Select(time).ToList();
                     if (loads.Count == 0) return "-".PadRight(width);
-                    var baseline = Select(group.Key.Site, library, run, "LogTest", "Baseline").Select(row => row.Load).Where(value => !double.IsNaN(value)).ToList();
-                    var difference = baseline.Count == 0 ? "" : $"{Median(loads) - Median(baseline),+6:+0;-0;0}";
+                    var baseline = Select(group.Key.Site, library, run, "LogTest", "Baseline").Where(row => !double.IsNaN(row.Load)).GroupBy(row => row.Round).ToDictionary(round => round.Key, round => Median(round.Select(row => row.Load)));
+                    var differences = measured.GroupBy(row => row.Round).Where(round => baseline.ContainsKey(round.Key)).Select(round => Median(round.Select(time)) - baseline[round.Key]).ToList();
+                    var difference = differences.Count == 0 ? "" : $"{Median(differences):+0;-0;0} [{differences.Min():+0;-0;0}..{differences.Max():+0;-0;0}]";
                     return $"{Median(loads),5:F0} [{loads.Min():F0}-{loads.Max():F0}] ({loads.Count}) {difference}".PadRight(width);
                 });
                 Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
@@ -695,7 +714,7 @@ void PrintTables(List<Row> rows, bool perRun, Dictionary<(string Key, string Tes
 
         void PrintFits(Func<Row, double> time)
         {
-            const int fitWidth = 52;
+            const int fitWidth = 60;
             Console.WriteLine("variant".PadRight(label) + string.Concat(libraries.Select(library => library.PadRight(fitWidth))));
             foreach (var variant in variants)
             {
@@ -704,13 +723,14 @@ void PrintTables(List<Row> rows, bool perRun, Dictionary<(string Key, string Tes
                     var cells = libraries.Select(library =>
                     {
                         var loads = group.Where(row => row.Library == library && row.Variant == variant && (!perRun || row.Run == run) && row.Latency > 0 && !double.IsNaN(time(row))).ToList();
-                        if (Fit(loads.Select(row => (row.Latency, time(row)))) is not { } fit) return "-".PadRight(fitWidth);
-                        var (slope, intercept) = fit;
-                        var byRound = loads.GroupBy(row => row.Round).Select(round => Fit(round.Select(row => (row.Latency, time(row))))).OfType<(double Slope, double Intercept)>().Select(line => line.Slope).ToList();
+                        var byRound = loads.GroupBy(row => row.Round).Select(round => (Points: round.Select(row => (X: row.Latency, Y: time(row))).ToList(), Line: Fit(round.Select(row => (row.Latency, time(row))))))
+                            .Where(round => round.Line is not null).Select(round => (round.Line!.Value.Slope, round.Line.Value.Intercept,
+                                Residual: Math.Sqrt(round.Points.Average(point => Math.Pow(point.Y - (round.Line.Value.Intercept + round.Line.Value.Slope * point.X), 2))))).ToList();
+                        if (byRound.Count == 0) return "-".PadRight(fitWidth);
+                        var slopes = byRound.Select(round => round.Slope).ToList();
                         var medians = loads.GroupBy(row => row.Latency).OrderBy(points => points.Key).Select(points => (Latency: points.Key, Median: Median(points.Select(time)))).ToList();
                         var segments = string.Join("/", medians.Zip(medians.Skip(1), (low, high) => ((high.Median - low.Median) / (high.Latency - low.Latency)).ToString("F1", CultureInfo.InvariantCulture)));
-                        var spread = byRound.Count > 1 ? $" [{Median(byRound):F1}: {byRound.Min():F1}-{byRound.Max():F1}]" : "";
-                        return $"{slope,6:F1} trips {intercept,5:F0} ms{spread} {segments}".PadRight(fitWidth);
+                        return $"{Median(slopes),5:F1} [{slopes.Min():F1}-{slopes.Max():F1}] ({slopes.Count}) {Median(byRound.Select(round => round.Intercept)),4:F0} ms ±{Median(byRound.Select(round => round.Residual)):F0} {segments}".PadRight(fitWidth);
                     });
                     Console.WriteLine($"{variant} {run}".Trim().PadRight(label) + string.Concat(cells));
                 }
@@ -759,7 +779,7 @@ void PrintRequestDifferences(List<Request> requests, List<Row> rows)
         var loadCounts = libraries.Select(library => $"{library} {loads.Count(load => Key(load.First()) == library)}");
         Console.WriteLine($"{group.Key.Test} on {group.Key.Site}: requests started before the load event, URLs not in both the handler's list and the page's");
         Console.WriteLine($"loads with the URL in the handler's list only (h), the page's only (p), seen but not blocked (u); loads: {string.Join(", ", loadCounts)}");
-        Console.WriteLine(string.Concat(libraries.Select(library => (library == "Dramaturge-cd" ? "DrCd" : library[..3]).PadRight(8))) + "url");
+        Console.WriteLine(string.Concat(libraries.Select(library => (library switch { "Dramaturge-cd" => "DrCd", "Selenium-uc" => "SeUc", _ => library[..3] }).PadRight(8))) + "url");
         if (counts.Count == 0) Console.WriteLine("none");
         foreach (var (url, byLibrary) in counts.OrderBy(entry => entry.Key))
         {
@@ -781,7 +801,7 @@ static double Median(IEnumerable<double> values)
 }
 
 record Row(string Run, string LoadId, string Library, string Scenario, string Variant, string Site, double DomContentLoaded, double Load, double Page, double Seen, double Held, double HoldMs, double Finish, string Viewport, string Grid, double Latency,
-    string Launch, string Round, double NextCommand, double HandlerErrors, string Outcome);
+    string Launch, string Round, double NextCommand, double HandlerErrors, string Outcome, string BrowserVersion, double PageTotal);
 
 record Request(string Load, string Library, string Test, string Site, string Source, string Url, string Blocked);
 

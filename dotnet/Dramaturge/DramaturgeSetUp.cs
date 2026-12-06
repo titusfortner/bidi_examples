@@ -27,7 +27,7 @@ public static class DramaturgeSetUp
         {
             await test.StartBrowserAsync();
             await test.LoadAsync(BenchmarkRow.WarmUpUrl);
-            BenchmarkRow.RecordLaunch(clock.Elapsed, null);
+            BenchmarkRow.RecordLaunch(clock.Elapsed, null, await test.SettingsAsync());
         }
         catch (Exception exception)
         {
@@ -42,6 +42,8 @@ public static class DramaturgeSetUp
     private sealed class WarmUpLoad : NewBrowserPageTest
     {
         public Task LoadAsync(string url) => Page.NavigateAsync(url);
+
+        public Task<string> SettingsAsync() => Page.EvaluateAsync<string>(BenchmarkRow.PageSettings);
     }
 
     [AssemblyCleanup]
@@ -135,7 +137,7 @@ public sealed class BenchmarkOnlyAttribute : ConditionBaseAttribute
 
 public static class BenchmarkRow
 {
-    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport\tgrid\tlatency_ms\tlaunch\tbrowser_binary\tround\tposition\tnavigated_ms\tnext_command_ms\thandler_errors\toutcome";
+    public const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport\tgrid\tlatency_ms\tlaunch\tbrowser_binary\tround\tposition\tnavigated_ms\tnext_command_ms\thandler_errors\toutcome\tuser_context";
 
     public const string RequestsHeader = "run\tload\tlibrary\ttest\tsite\tsource\tmethod\turl\tstatus\tblocked\tinitiator\tstarted_ms\tbefore_load\tfinished_ms";
 
@@ -148,6 +150,10 @@ public static class BenchmarkRow
 
     public static string Launch => Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is not null ? "grid"
         : Environment.GetEnvironmentVariable("BENCHMARK_DRAMATURGE_LAUNCH") == "chromedriver" ? "chromedriver" : "websocket";
+
+    public static string UserContext => "new";
+
+    public const string PageSettings = "() => JSON.stringify({ devicePixelRatio, colorScheme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', language: navigator.language, viewport: innerWidth + 'x' + innerHeight, userAgent: navigator.userAgent })";
 
     public static double Now() => (DateTimeOffset.UtcNow - DateTimeOffset.UnixEpoch).TotalMilliseconds;
 
@@ -197,6 +203,7 @@ public static class BenchmarkRow
             Since(nextCommand),
             (errors?.Count ?? 0).ToString(CultureInfo.InvariantCulture),
             "loaded",
+            UserContext,
         ];
         if (!File.Exists(path)) File.AppendAllText(path, Header + "\n");
         File.AppendAllText(path, string.Join('\t', fields) + "\n");
@@ -247,7 +254,7 @@ public static class BenchmarkRow
     public static string OneLine(Exception error) => $"{error.GetType().Name}: {error.Message}".ReplaceLineEndings(" / ").Replace('\t', ' ');
 
     // Writes the command lines of the browser and driver processes the warm-up load started, once per process.
-    public static void RecordLaunch(TimeSpan warmUp, Exception? error)
+    public static void RecordLaunch(TimeSpan warmUp, Exception? error, string? page = null)
     {
         if (Environment.GetEnvironmentVariable("BENCHMARK_LAUNCHES") is not { } path) return;
         var root = int.TryParse(Environment.GetEnvironmentVariable("BENCHMARK_GRID_PID"), out var gridPid) ? gridPid : Environment.ProcessId;
@@ -257,6 +264,8 @@ public static class BenchmarkRow
             ["round"] = Environment.GetEnvironmentVariable("BENCHMARK_ROUND") ?? "",
             ["library"] = "Dramaturge",
             ["launch"] = Launch,
+            ["user_context"] = UserContext,
+            ["page"] = page is null ? null : JsonNode.Parse(page),
             ["browser_binary"] = Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? "",
             ["warm_up_ms"] = Math.Round(warmUp.TotalMilliseconds),
             ["error"] = error is null ? null : OneLine(error),

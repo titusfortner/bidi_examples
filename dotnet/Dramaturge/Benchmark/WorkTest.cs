@@ -53,8 +53,8 @@ public class WorkTest : NewBrowserPageTest
             long start = Stopwatch.GetTimestamp();
             try
             {
-                // EvaluateAsync does not return while the document request is held, so that request gets no command.
-                await DoAsync(work, file, route.Request.Url, route.Request.Destination == "document" ? null : () => Page.EvaluateAsync<string>("() => document.title"));
+                // EvaluateAsync does not return while the document request is held; frames are skipped too, as Playwright skips every document.
+                await DoAsync(work, file, route.Request.Url, route.Request.Destination is "document" or "iframe" or "frame" ? null : () => Page.EvaluateAsync<string>("() => document.title"));
                 await route.ContinueAsync();
                 holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
                 finished.Enqueue((route.Request.Url, started, Now()));

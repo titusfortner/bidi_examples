@@ -112,8 +112,8 @@ public class WorkTest : DriverTest
             try
             {
                 if (!e.IsBlocked) return;
-                // script.evaluate does not return while the document request is held, so that request gets no command.
-                await DoAsync(work, file, e.Request.Url, e.Request.Destination == "document" ? null : () => context.Script.EvaluateAsync<string>("document.title", awaitPromise: false));
+                // script.evaluate does not return while the document request is held; frames are skipped too, as Playwright skips every document.
+                await DoAsync(work, file, e.Request.Url, e.Request.Destination is "document" or "iframe" or "frame" ? null : () => context.Script.EvaluateAsync<string>("document.title", awaitPromise: false));
                 await bidi.Network.ContinueRequestAsync(e.Request.Request);
                 holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
                 finished.Enqueue((e.Request.Url, started, Now()));
