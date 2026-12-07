@@ -46,6 +46,7 @@ for (var i = 0; i < args.Length; i++)
     else if (args[i] == "--first-round") firstRound = int.Parse(args[++i], CultureInfo.InvariantCulture);
     else if (int.TryParse(args[i], out var count)) rounds = count;
     else if (Directory.Exists(args[i])) report = args[i];
+    else if (Regex.IsMatch(args[i], @"^[A-Z]\w*(\.[A-Z]\w*)?$")) scenarios.Add(args[i]);
     else if (args[i].Contains('.') || args[i].Contains('/')) sites.Add(args[i]);
     else scenarios.Add(args[i]);
 }

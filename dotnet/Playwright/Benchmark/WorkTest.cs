@@ -160,6 +160,61 @@ public class WorkTest : BrowserTest
         BenchmarkRow.Append(TestContext, site, page, log, holds, last, work, finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
+    // Playwright intercepts a response by fetching the request itself, from the driver, and fulfilling it with the result.
+    [TestMethod]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "none")]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "awaited-20ms")]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "awaited-100ms")]
+    [DataRow("https://www.foxnews.com/", "none")]
+    [DataRow("https://www.foxnews.com/", "awaited-20ms")]
+    [DataRow("https://www.foxnews.com/", "awaited-100ms")]
+    [DataRow("https://github.com/SeleniumHQ/selenium", "none")]
+    [DataRow("https://github.com/SeleniumHQ/selenium", "awaited-20ms")]
+    [DataRow("https://github.com/SeleniumHQ/selenium", "awaited-100ms")]
+    public async Task RequestAndResponse(string site, string work)
+    {
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
+        var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
+        var finished = new ConcurrentQueue<(string Url, double? Started, double Finished)>();
+        var errors = new ConcurrentQueue<Exception>();
+        var done = 0;
+        await using var file = TemporaryFile();
+        await Page.RouteAsync("**/*", async route =>
+        {
+            var received = Now();
+            log.Enqueue((route.Request.Method, route.Request.Url, null, true, received));
+            var start = Stopwatch.GetTimestamp();
+            try
+            {
+                await DoAsync(work, file, route.Request.Url, null);
+                var response = await route.FetchAsync();
+                await DoAsync(work, file, route.Request.Url, null);
+                await route.FulfillAsync(new() { Response = response });
+                holds.Enqueue((received, Stopwatch.GetElapsedTime(start)));
+                finished.Enqueue((route.Request.Url, received, Now()));
+            }
+            catch (Exception exception)
+            {
+                errors.Enqueue(exception);
+            }
+            finally
+            {
+                Interlocked.Increment(ref done);
+            }
+        });
+
+        await Page.GotoAsync(site);
+        var navigated = BenchmarkRow.Now();
+        await Page.EvaluateAsync<string>("() => document.title");
+        var nextCommand = BenchmarkRow.Now();
+        await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
+        var page = await Page.EvaluateAsync<string>(ReadPage);
+
+        var beforeLoad = BenchmarkRow.StartedBeforeLoad(page);
+        var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
+        BenchmarkRow.Append(TestContext, site, page, log, holds, last, work, finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
+    }
+
     // Playwright calls a handler on its dispatcher thread, which it holds until the handler's first await.
     private static async Task DoAsync(string work, StreamWriter file, string url, Func<Task>? command)
     {

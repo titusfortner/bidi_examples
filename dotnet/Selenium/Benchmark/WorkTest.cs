@@ -167,6 +167,88 @@ public class WorkTest : DriverTest
         BenchmarkRow.Append(TestContext, site, page!, log, holds, last, work, finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
+    [TestMethod]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "none")]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "awaited-20ms")]
+    [DataRow("https://en.wikipedia.org/wiki/Moon", "awaited-100ms")]
+    [DataRow("https://www.foxnews.com/", "none")]
+    [DataRow("https://www.foxnews.com/", "awaited-20ms")]
+    [DataRow("https://www.foxnews.com/", "awaited-100ms")]
+    [DataRow("https://github.com/SeleniumHQ/selenium", "none")]
+    [DataRow("https://github.com/SeleniumHQ/selenium", "awaited-20ms")]
+    [DataRow("https://github.com/SeleniumHQ/selenium", "awaited-100ms")]
+    public async Task RequestAndResponse(string site, string work)
+    {
+        await using var bidi = await Driver.AsBiDiAsync();
+        var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
+        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
+        var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
+        var finished = new ConcurrentQueue<(string Url, double? Started, double Finished)>();
+        var errors = new ConcurrentQueue<Exception>();
+        var requested = new ConcurrentDictionary<string, double>();
+        var called = 0;
+        var done = 0;
+        await using var file = TemporaryFile();
+        await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent, InterceptPhase.ResponseStarted]);
+        await using var requests = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
+        {
+            Interlocked.Increment(ref called);
+            double started = e.Timestamp.ToUnixTimeMilliseconds();
+            requested[e.Request.Request.Id] = started;
+            log.Enqueue((e.Request.Method, e.Request.Url, null, e.IsBlocked, started));
+            var start = Stopwatch.GetTimestamp();
+            try
+            {
+                if (!e.IsBlocked) return;
+                await DoAsync(work, file, e.Request.Url, null);
+                await bidi.Network.ContinueRequestAsync(e.Request.Request);
+                holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
+            }
+            catch (Exception exception)
+            {
+                errors.Enqueue(exception);
+            }
+            finally
+            {
+                Interlocked.Increment(ref done);
+            }
+        });
+        await using var responses = await bidi.Network.ResponseStarted.SubscribeAsync(async e =>
+        {
+            Interlocked.Increment(ref called);
+            double started = e.Timestamp.ToUnixTimeMilliseconds();
+            var start = Stopwatch.GetTimestamp();
+            try
+            {
+                if (!e.IsBlocked) return;
+                await DoAsync(work, file, e.Request.Url, null);
+                // Chrome rejects continuing a response without a reason phrase, and HTTP/2 responses carry none.
+                await bidi.Network.ContinueResponseAsync(e.Request.Request, new() { StatusCode = e.Response.Status, ReasonPhrase = string.IsNullOrEmpty(e.Response.StatusText) ? "OK" : e.Response.StatusText });
+                holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
+                finished.Enqueue((e.Request.Url, requested.TryGetValue(e.Request.Request.Id, out var sent) ? sent : null, Now()));
+            }
+            catch (Exception exception)
+            {
+                errors.Enqueue(exception);
+            }
+            finally
+            {
+                Interlocked.Increment(ref done);
+            }
+        });
+
+        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        var navigated = BenchmarkRow.Now();
+        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
+        var nextCommand = BenchmarkRow.Now();
+        await WaitForHandlersAsync(() => Volatile.Read(ref called), () => Volatile.Read(ref done));
+        var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
+
+        var beforeLoad = BenchmarkRow.StartedBeforeLoad(page!);
+        var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
+        BenchmarkRow.Append(TestContext, site, page!, log, holds, last, work, finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
+    }
+
     private static async Task DoAsync(string work, StreamWriter file, string url, Func<Task>? command)
     {
         switch (work)

@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 namespace DramaturgeExamples.Benchmark;
 
 // No Observe test: Page has no request event and NetworkTrafficMonitor has no per-request callback.
+// No RequestAndResponse test: Dramaturge has no response-phase interception.
 [TestClass]
 [BenchmarkOnly]
 public class WorkTest : NewBrowserPageTest
