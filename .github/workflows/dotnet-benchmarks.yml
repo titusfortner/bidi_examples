@@ -1,5 +1,6 @@
-# Runs dotnet/benchmark.cs on a GitHub-hosted runner, one job per experiment, and keeps each job's data as an artifact.
-# Every comparison the runner makes is within one machine, so a job holds all libraries and all latencies of its experiment.
+# Runs dotnet/benchmark.cs on GitHub-hosted runners, one job per round of each experiment, keeps each job's data as an
+# artifact and reports each experiment's rounds together. Every comparison the runner makes is within a round, so a job
+# holds all libraries and all latencies of its round on one machine.
 name: dotnet benchmarks
 
 on:
@@ -59,8 +60,9 @@ jobs:
       experiments: ${{ steps.plan.outputs.experiments }}
       latencies: ${{ steps.plan.outputs.latencies }}
       rounds: ${{ steps.plan.outputs.rounds }}
+      round_numbers: ${{ steps.plan.outputs.round_numbers }}
     steps:
-      - name: Plan one job per experiment
+      - name: Plan one job per round of each experiment
         id: plan
         env:
           IN_EXPERIMENTS: ${{ inputs.experiments }}
@@ -76,19 +78,25 @@ jobs:
             split("\n") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) | to_entries
             | map({name: "\(.key + 1)-\(.value | ascii_downcase | gsub("[^a-z0-9]+"; "-") | gsub("^-|-$"; ""))", args: .value})')
           [ "$json" != "[]" ] || { echo "::error::no experiments"; exit 1; }
+          jobs=$(( $(echo "$json" | jq length) * rounds ))
+          [ "$jobs" -le 256 ] || { echo "::error::$jobs jobs, above a matrix's 256"; exit 1; }
           echo "$json" | jq .
-          { echo "experiments=$json"; echo "latencies=$latencies"; echo "rounds=$rounds"; } >> "$GITHUB_OUTPUT"
+          {
+            echo "experiments=$json"; echo "latencies=$latencies"; echo "rounds=$rounds"
+            echo "round_numbers=$(jq -c -n --argjson n "$rounds" '[range(1; $n + 1)]')"
+          } >> "$GITHUB_OUTPUT"
 
   benchmark:
     needs: plan
-    name: ${{ matrix.experiment.args }}
+    name: ${{ matrix.experiment.args }} (round ${{ matrix.round }})
     runs-on: ${{ inputs.image }}
-    # LogTest on the six control pages at four latencies for 5 rounds took 68 minutes on an M3 Pro.
+    # A round of WorkTest at four latencies took 76 minutes on ubuntu-24.04; the limit leaves room for slower machines.
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
         experiment: ${{ fromJSON(needs.plan.outputs.experiments) }}
+        round: ${{ fromJSON(needs.plan.outputs.round_numbers) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,21 +177,23 @@ jobs:
         timeout-minutes: 320
         env:
           ARGS: ${{ matrix.experiment.args }}
-          ROUNDS: ${{ needs.plan.outputs.rounds }}
+          ROUND: ${{ matrix.round }}
           LATENCIES: ${{ needs.plan.outputs.latencies }}
           BENCHMARK_EXPERIMENT: ${{ matrix.experiment.name }}
+          RUN: gh${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.experiment.name }}
         run: |
           set -f
           mkdir -p "$DATA"
           latency=()
           [ -z "$LATENCIES" ] || latency=(--latency "$LATENCIES")
           # ARGS is split into words on purpose: it is the runner's argument list.
-          dotnet run benchmark.cs -- "$ROUNDS" $ARGS "${latency[@]}" --data "$DATA" 2>&1 | tee "$DATA/console.txt"
+          dotnet run benchmark.cs -- 1 $ARGS "${latency[@]}" --run "$RUN" --first-round "$ROUND" --data "$DATA" 2>&1 | tee "$DATA/console.txt"
 
       - name: Write the tables to the job summary
         if: always() && env.DATA != ''
         env:
           EXPERIMENT: ${{ matrix.experiment.args }}
+          ROUND: ${{ matrix.round }}
           ROUNDS: ${{ needs.plan.outputs.rounds }}
           LATENCIES: ${{ needs.plan.outputs.latencies }}
           OUTCOME: ${{ steps.run.outcome }}
@@ -196,9 +206,9 @@ jobs:
             mv "$DATA/console.txt" "$console"
           fi
           {
-            echo "## $EXPERIMENT"
+            echo "## $EXPERIMENT, round $ROUND"
             echo
-            echo "$ROUNDS rounds, latencies ${LATENCIES:-none (no grid)}, $ImageOS $ImageVersion $RUNNER_ARCH, run step: $OUTCOME"
+            echo "round $ROUND of $ROUNDS, latencies ${LATENCIES:-none (no grid)}, $ImageOS $ImageVersion $RUNNER_ARCH, run step: $OUTCOME"
             echo
             for meta in "${metas[@]}"; do
               jq -r '"run \(.run): \(if .run_seconds then "\(.run_seconds) s" else "did not finish" end), failed loads \(.failed_loads // "not recorded"), \(.machine.cpu), \(.machine.cores) cores, apparmor_restrict_unprivileged_userns \(.machine.apparmor_restrict_unprivileged_userns // "-")"' "$meta"
@@ -213,7 +223,70 @@ jobs:
         if: always() && env.DATA != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.experiment.name }}
+          name: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.experiment.name }}-r${{ matrix.round }}
           path: ${{ env.DATA }}
+          retention-days: 90
+          if-no-files-found: warn
+
+  report:
+    needs: [plan, benchmark]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_SDK }}
+          skip-lts-prepass: true
+
+      - name: Pin the .NET SDK
+        run: |
+          printf '{ "sdk": { "version": "%s", "rollForward": "disable" } }\n' "$DOTNET_SDK" > "$GITHUB_WORKSPACE/../global.json"
+          cd dotnet && test "$(dotnet --version)" = "$DOTNET_SDK"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rounds
+
+      - name: Report each experiment's rounds together
+        working-directory: dotnet
+        env:
+          EXPERIMENTS: ${{ needs.plan.outputs.experiments }}
+          ROUNDS: ${{ needs.plan.outputs.rounds }}
+          LATENCIES: ${{ needs.plan.outputs.latencies }}
+          IMAGE: ${{ inputs.image }}
+          PREFIX: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          shopt -s nullglob
+          reports=$RUNNER_TEMP/reports
+          mkdir -p "$reports"
+          count=$(echo "$EXPERIMENTS" | jq length)
+          echo "$EXPERIMENTS" | jq -r '.[] | [.name, .args] | @tsv' | while IFS=$'\t' read -r name args; do
+            experiment=$RUNNER_TEMP/experiments/$name
+            mkdir -p "$experiment"
+            jobs=("$RUNNER_TEMP/rounds/$PREFIX-$name-r"*)
+            [ ${#jobs[@]} -eq 0 ] || mv "${jobs[@]}" "$experiment/"
+            dotnet run benchmark.cs -- "$experiment" < /dev/null > "$reports/$name.txt" 2>&1 || true
+            {
+              echo "## $args"
+              echo
+              echo "${#jobs[@]} of $ROUNDS rounds have data, latencies ${LATENCIES:-none (no grid)}, $IMAGE"
+              echo
+              echo '```text'
+              head -c $(( 900000 / count )) "$reports/$name.txt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload the reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}-report
+          path: ${{ runner.temp }}/reports
           retention-days: 90
           if-no-files-found: warn

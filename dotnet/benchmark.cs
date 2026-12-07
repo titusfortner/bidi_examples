@@ -1,7 +1,9 @@
 // Runs the Benchmark/ tests of the three .NET projects round by round and prints the comparison.
 //   dotnet run benchmark.cs -- [rounds] [site or scenario ...] [--data <dir>] [--chrome <binary>] [--busy] [--grid <url> | --latency [<ms>[,<ms>...]]]
+//                              [--run <name>] [--first-round <n>]
 // --latency starts a Selenium Grid (the jar SELENIUM_SERVER_JAR names) behind Toxiproxy and runs every round at each round-trip latency.
-//   dotnet run benchmark.cs -- <data dir>      prints every run in that directory, one line per run
+// --run and --first-round let rounds run on separate machines join one run, each round still compared within its machine.
+//   dotnet run benchmark.cs -- <data dir>      prints every run in that directory and below, one line per run
 //   dotnet run benchmark.cs -- --serve         serves only the control page, for running a test by hand
 using System.Diagnostics;
 using System.Globalization;
@@ -19,6 +21,8 @@ const string ErrorsHeader = "run\tload\tlibrary\ttest\tsite\terror";
 string[] keys = ["Selenium", "Selenium-uc", "Playwright", "Dramaturge", "Dramaturge-cd"];
 
 var rounds = 5;
+var firstRound = 1;
+string? runName = null;
 var scenarios = new List<string>();
 var sites = new List<string>();
 string? report = null;
@@ -38,6 +42,8 @@ for (var i = 0; i < args.Length; i++)
     else if (args[i] == "--runners") only = args[++i].Split(',');
     else if (args[i] == "--latency") latencies = i + 1 < args.Length && Regex.IsMatch(args[i + 1], @"^\d+(,\d+)*$") ? [.. args[++i].Split(',').Select(int.Parse)] : [0, 50, 100, 150];
     else if (args[i] == "--serve") serve = true;
+    else if (args[i] == "--run") runName = args[++i];
+    else if (args[i] == "--first-round") firstRound = int.Parse(args[++i], CultureInfo.InvariantCulture);
     else if (int.TryParse(args[i], out var count)) rounds = count;
     else if (Directory.Exists(args[i])) report = args[i];
     else if (args[i].Contains('.') || args[i].Contains('/')) sites.Add(args[i]);
@@ -46,7 +52,7 @@ for (var i = 0; i < args.Length; i++)
 
 if (report is not null)
 {
-    var files = Directory.GetFiles(report, "*.tsv").Order().ToList();
+    var files = Directory.GetFiles(report, "*.tsv", SearchOption.AllDirectories).Order().ToList();
     var reportRows = files.Where(path => !path.EndsWith(".requests.tsv") && !path.EndsWith(".errors.tsv") && !path.EndsWith(".server.tsv")).SelectMany(ReadRows).ToList();
     PrintTables(reportRows, perRun: true, expected: null);
     PrintRequestDifferences(files.Where(path => path.EndsWith(".requests.tsv")).SelectMany(ReadRequests).ToList(), reportRows);
@@ -87,9 +93,20 @@ if (chromedriver is null || chromedriverVersion != chromeVersion)
     return 1;
 }
 
+if (firstRound < 1 || (runName is not null && !Regex.IsMatch(runName, @"^[A-Za-z0-9][A-Za-z0-9._-]*$")))
+{
+    Console.Error.WriteLine("--first-round takes a positive number and --run a name of letters, digits, '.', '_' and '-'");
+    return 1;
+}
 Directory.CreateDirectory(data);
-var run = $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{rounds}r{(latencies.Length > 0 ? "-latency" : grid is null ? "" : "-grid")}";
+var run = runName ?? $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{rounds}r{(latencies.Length > 0 ? "-latency" : grid is null ? "" : "-grid")}";
 var file = Path.GetFullPath(Path.Combine(data, run + ".tsv"));
+if (File.Exists(file))
+{
+    Console.Error.WriteLine($"{file} exists: a run's rows go in a file of their own");
+    return 1;
+}
+var lastRound = firstRound + rounds - 1;
 string Beside(string extension) => Path.ChangeExtension(file, extension);
 var filter = string.Join('&', new[]
 {
@@ -103,6 +120,7 @@ var meta = new JsonObject
     ["command_line"] = string.Join(' ', args),
     ["started"] = DateTimeOffset.UtcNow.ToString("O"),
     ["rounds"] = rounds,
+    ["first_round"] = firstRound,
     ["filter"] = filter,
     ["latencies_ms"] = new JsonArray([.. latencies.Select(latency => (JsonNode)latency)]),
     ["repo"] = new JsonObject
@@ -225,9 +243,9 @@ try
     WriteMeta();
 
     if (grid is not null) environment["SELENIUM_REMOTE_URL"] = grid;
-    Console.WriteLine($"run {run}: {rounds} rounds, filter {filter}, {(grid is null ? "local browsers" : $"grid {new Uri(grid).Authority}")}, Chrome for Testing {chromeVersion}, rows to {file}");
+    Console.WriteLine($"run {run}: {(firstRound == 1 ? $"{rounds} rounds" : $"rounds {firstRound} to {lastRound}")}, filter {filter}, {(grid is null ? "local browsers" : $"grid {new Uri(grid).Authority}")}, Chrome for Testing {chromeVersion}, rows to {file}");
     var runClock = Stopwatch.StartNew();
-    for (var round = 1; round <= rounds; round++)
+    for (var round = firstRound; round <= lastRound; round++)
     {
         var roundClock = Stopwatch.StartNew();
         environment["BENCHMARK_ROUND"] = round.ToString(CultureInfo.InvariantCulture);
@@ -235,7 +253,7 @@ try
         check["round"] = round;
         roundChecks.Add((JsonNode)check);
         var active = (JsonArray)check["active_test_browsers"]!;
-        Console.WriteLine($"round {round}/{rounds}: load average {check["load_average"]}{(active.Count > 0 ? $", {active.Count} active test browsers not started by this runner" : "")}");
+        Console.WriteLine($"round {round}/{lastRound}: load average {check["load_average"]}{(active.Count > 0 ? $", {active.Count} active test browsers not started by this runner" : "")}");
         for (var latencyIndex = 0; latencyIndex < Math.Max(1, latencies.Length); latencyIndex++)
         {
             var at = "";
@@ -257,7 +275,7 @@ try
                     await http.GetStringAsync($"{grid}/status");
                     trips.Add(trip.Elapsed.TotalMilliseconds);
                 }
-                Console.WriteLine($"round {round}/{rounds} {at}a status request to the grid takes {Median(trips):F0} ms");
+                Console.WriteLine($"round {round}/{lastRound} {at}a status request to the grid takes {Median(trips):F0} ms");
             }
 
             // A seeded shuffle for each round and latency, so no library always follows the same one; MSTest shuffles each process's tests too.
@@ -272,7 +290,7 @@ try
                     $"test \"{Assembly(runner.Library)}\" --filter \"{filter}\" --logger \"trx;LogFileName={trx}\" --results-directory \"{Beside(".trx")}\" -- MSTest.RandomizeTestOrder=true MSTest.RandomTestOrderSeed={seed}",
                     new(environment.Concat(runner.Environment)));
                 var summary = output.Split('\n').LastOrDefault(line => line.Contains("Total") || line.Contains("No test matches"))?.Trim() ?? "no summary";
-                Console.WriteLine($"round {round}/{rounds} {at}{runner.Key,-13} {clock.Elapsed.TotalSeconds,5:F1} s  {summary}");
+                Console.WriteLine($"round {round}/{lastRound} {at}{runner.Key,-13} {clock.Elapsed.TotalSeconds,5:F1} s  {summary}");
                 var results = ReadTrx(Path.Combine(Beside(".trx"), trx));
                 invocations.Add((JsonNode)new JsonObject { ["round"] = round, ["latency_ms"] = latencies.Length > 0 ? latencies[latencyIndex] : null, ["runner"] = runner.Key, ["seed"] = seed, ["seconds"] = Math.Round(clock.Elapsed.TotalSeconds, 1), ["exit_code"] = exitCode, ["tests"] = results.Count, ["summary"] = summary });
                 foreach (var result in results)
@@ -290,7 +308,7 @@ try
                 }
             }
         }
-        Console.WriteLine($"round {round}/{rounds} took {roundClock.Elapsed.TotalSeconds:F1} s");
+        Console.WriteLine($"round {round}/{lastRound} took {roundClock.Elapsed.TotalSeconds:F1} s");
     }
     Console.WriteLine($"run took {runClock.Elapsed.TotalSeconds:F1} s");
     meta["run_seconds"] = Math.Round(runClock.Elapsed.TotalSeconds, 1);

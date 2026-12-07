@@ -342,7 +342,9 @@ document request.
   It then prints, per test and site, the URLs started before the load event that are in only one of the
   handler's list and the page's, or that the handler saw but the browser did not hold, with the number
   of loads for each library. Runs written before the counts were cut show `-` for them.
-  `dotnet run benchmark.cs -- <data directory>` prints the same for every run in it, one line per run.
+  `dotnet run benchmark.cs -- <data directory>` prints the same for every run in it and below, one line
+  per run. `--run <name>` names a run in place of its start time and `--first-round <n>` numbers its
+  rounds from n, so rounds run on separate machines join one run; a name already in `--data` is refused.
   `--grid <url>` (or `SELENIUM_REMOTE_URL` already set) runs every test on that grid: the run's name ends
   `-grid`, and the runner prints where the rows' browsers were started. The grid is started separately,
   for example `java -jar selenium-server-<version>.jar standalone --host 127.0.0.1 --selenium-manager true`,
@@ -369,14 +371,19 @@ document request.
 - **On GitHub Actions.** [`dotnet-benchmarks.yml`](.github/workflows/dotnet-benchmarks.yml) runs the
   runner on a hosted runner, `ubuntu-24.04` unless `macos-15` is chosen, on demand only; runs started
   together run side by side.
-  Each experiment, the runner's scenario and site arguments, is one job on its own machine, with every
-  library and every latency in it, because the runner compares only within a machine. The workflow
-  downloads the pinned Chrome for Testing build and its chromedriver, the grid jar and Toxiproxy, checks
-  each against the checksum at the top of the workflow, and lifts Ubuntu's restriction on user
-  namespaces so Chrome's sandbox starts without a launch flag. A job writes the runner's tables to its
+  Each round of each experiment (the runner's scenario and site arguments) is one job on its own
+  machine, with every library and every latency of that round in it, because the runner compares only
+  within a round. The jobs of an experiment run with `--run gh<run id>-<attempt>-<experiment>` and
+  `--first-round <round>`, so their rows form one run, and the rounds come from different machines.
+  The workflow downloads the pinned Chrome for Testing build and its chromedriver, the grid jar and
+  Toxiproxy, checks each against the checksum at the top of the workflow, and lifts Ubuntu's
+  restriction on user namespaces so Chrome's sandbox starts without a launch flag. A job writes the runner's tables to its
   summary and uploads everything the run wrote, with the console output, as one artifact named
-  `dotnet-benchmark-<run id>-<attempt>-<experiment>`, kept 90 days. A job is red when a load failed or
-  the run did not finish; its data is uploaded either way. To start one and fetch its data:
+  `dotnet-benchmark-<run id>-<attempt>-<experiment>-r<round>`, kept 90 days. A job is red when a load
+  failed or the run did not finish; its data is uploaded either way. A last job reports each
+  experiment's rounds together in the run's summary and in the artifact
+  `dotnet-benchmark-<run id>-<attempt>-report`. Hosted plans cap the jobs running at once (on GitHub
+  Free 20, of which 5 macOS), and the rest wait their turn. To start one and fetch its data:
 
   ```bash
   gh workflow run dotnet-benchmarks.yml -f experiments="LogTest control/; MatchTest control/" -f latencies=0,50,100,150 -f rounds=5
@@ -389,7 +396,8 @@ document request.
   gh run download <run id> --dir .local/research/network-handler-perf-data/actions/<run id>
   ```
 
-  Each artifact is a directory there; `dotnet run benchmark.cs -- <that directory>` prints its tables.
+  Each artifact is a directory there; `dotnet run benchmark.cs -- <directory>` prints the tables of
+  every run in that directory and below, so the run's directory gives each experiment's rounds together.
 
 ## Running
 
