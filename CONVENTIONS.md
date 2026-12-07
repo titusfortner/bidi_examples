@@ -382,6 +382,9 @@ document request.
   gh workflow run dotnet-benchmarks.yml -f experiments="LogTest control/; MatchTest control/" -f latencies=0,50,100,150 -f rounds=5
   ```
 
+  `-f latencies=none` runs without the grid, each library launching its own browser; an empty value
+  does not, because GitHub replaces it with the input's default.
+
   ```bash
   gh run download <run id> --dir .local/research/network-handler-perf-data/actions/<run id>
   ```
