@@ -398,6 +398,16 @@ document request.
 
   Each artifact is a directory there; `dotnet run benchmark.cs -- <directory>` prints the tables of
   every run in that directory and below, so the run's directory gives each experiment's rounds together.
+- **Playwright Python.** [`python/benchmark_handlers.py`](python/benchmark_handlers.py) measures whether
+  Playwright Python's handlers run one at a time or overlap, under the sync and async APIs, on the
+  control page the runner serves (`dotnet run benchmark.cs -- --serve`). Each load starts its own
+  browser from `BENCHMARK_CHROME`, holds every request (`page.route`) or listens for responses
+  (`page.on("response")`), and per request sleeps (`time.sleep`, blocking), awaits (`asyncio.sleep`) or
+  waits inside a Playwright call (`page.wait_for_timeout`). Rows go to
+  `.local/research/network-handler-perf-data/python/`, with the load event, when the next command
+  returned, when the last handler returned, and the most handlers open and working at once.
+  `python benchmark_handlers.py [rounds]` needs `playwright` from either Playwright project's
+  requirements.
 
 ## Running
 
