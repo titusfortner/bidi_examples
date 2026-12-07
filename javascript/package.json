@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Playwright handler benchmark, the Node port of python/benchmark_handlers.py",
+  "dependencies": {
+    "playwright": "1.65.2"
+  }
+}

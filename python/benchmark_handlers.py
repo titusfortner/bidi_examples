@@ -8,8 +8,11 @@ Work, per request:
   awaited-<t>     await asyncio.sleep (async API)
   playwright-<t>  page.wait_for_timeout, a wait inside a Playwright call (sync API)
 
+java/playwright/BenchmarkHandlers.java and javascript/benchmark_handlers.js are its ports and write the same rows.
+
 Usage:
     python benchmark_handlers.py [rounds] [--chrome <binary>] [--data <dir>]
+    python benchmark_handlers.py --report <file or directory> ...   prints the table for rows of any of the three
 """
 
 import argparse
@@ -21,9 +24,6 @@ import random
 import statistics
 import time
 from pathlib import Path
-
-from playwright.async_api import async_playwright
-from playwright.sync_api import sync_playwright
 
 CONTROL = "http://127.0.0.1:8740/control"
 CASES = [
@@ -93,6 +93,8 @@ READ_PAGE = """() => {
 
 
 def load_sync(chrome, mode, page_path, work):
+    from playwright.sync_api import sync_playwright
+
     tally = Tally()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=chrome)
@@ -142,6 +144,8 @@ def load_sync(chrome, mode, page_path, work):
 
 
 async def load_async(chrome, mode, page_path, work):
+    from playwright.async_api import async_playwright
+
     tally = Tally()
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(executable_path=chrome)
@@ -191,12 +195,20 @@ async def load_async(chrome, mode, page_path, work):
 
 
 def summarize(rows):
+    apis, pages, modes, kinds = ["sync", "async", "node", "java"], ["burst/10", "burst/200"], ["baseline", "intercept", "observe"], \
+        ["", "blocking", "awaited", "playwright"]
+
+    def order(key):
+        api, mode, page_path, work = key
+        rank = lambda values, value: values.index(value) if value in values else len(values)
+        return rank(apis, api), rank(pages, page_path), rank(modes, mode), rank(kinds, work.split("-")[0]), key
+
+    versions = sorted({(r["api"], r["playwright"]) for r in rows}, key=lambda pair: order((pair[0], "", "", "")))
+    print("playwright: " + ", ".join(f"{api} {version}" for api, version in versions))
     print(f"{'api':6} {'mode':10} {'page':10} {'work':16} {'loads':>5} {'load ms':>16} {'next command ms':>18}"
           f" {'finish ms':>18} {'handlers':>9} {'max open':>9} {'max working':>12}")
-    for api, mode, page_path, work in CASES:
-        loads = [r for r in rows if (r["api"], r["mode"], r["page"], r["work"]) == (api, mode, page_path, work or "")]
-        if not loads:
-            continue
+    for api, mode, page_path, work in sorted({(r["api"], r["mode"], r["page"], r["work"]) for r in rows}, key=order):
+        loads = [r for r in rows if (r["api"], r["mode"], r["page"], r["work"]) == (api, mode, page_path, work)]
 
         def spread(name):
             values = [float(r[name]) for r in loads if r[name] != ""]
@@ -210,19 +222,31 @@ def summarize(rows):
               f" {','.join(map(str, opened)):>9} {','.join(map(str, working)):>12}")
 
 
+def report(paths):
+    files = [file for path in map(Path, paths) for file in (sorted(path.rglob("*.tsv")) if path.is_dir() else [path])]
+    rows = [r for file in files for r in csv.DictReader(file.open(newline=""), delimiter="\t")]
+    if not rows:
+        raise SystemExit(f"no rows in {', '.join(paths)}")
+    summarize(rows)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("rounds", nargs="?", type=int, default=5)
     parser.add_argument("--chrome", default=os.environ.get("BENCHMARK_CHROME"))
     parser.add_argument("--data", default=str(Path(__file__).resolve().parent.parent / ".local" / "research"
-                                              / "network-handler-perf-data" / "python"))
+                                              / "network-handler-perf-data" / "handlers"))
+    parser.add_argument("--report", nargs="+", metavar="PATH")
     args = parser.parse_args()
+    if args.report:
+        report(args.report)
+        return
     if not args.chrome or not Path(args.chrome).exists():
         parser.error("set BENCHMARK_CHROME (or --chrome) to a Chrome for Testing binary")
 
     from importlib.metadata import version
     run = f"{datetime.datetime.now(datetime.UTC):%Y%m%d-%H%M%S}-{args.rounds}r"
-    path = Path(args.data) / f"{run}.tsv"
+    path = Path(args.data) / f"{run}-python.tsv"
     path.parent.mkdir(parents=True, exist_ok=True)
     print(f"run {run}: Playwright {version('playwright')}, {args.chrome}, rows to {path}")
     rows = []

@@ -398,21 +398,28 @@ document request.
 
   Each artifact is a directory there; `dotnet run benchmark.cs -- <directory>` prints the tables of
   every run in that directory and below, so the run's directory gives each experiment's rounds together.
-- **Playwright Python.** [`python/benchmark_handlers.py`](python/benchmark_handlers.py) measures whether
-  Playwright Python's handlers run one at a time or overlap, under the sync and async APIs, on the
-  control page the runner serves (`dotnet run benchmark.cs -- --serve`). Each load starts its own
-  browser from `BENCHMARK_CHROME`, holds every request (`page.route`) or listens for responses
-  (`page.on("response")`), and per request sleeps (`time.sleep`, blocking), awaits (`asyncio.sleep`) or
-  waits inside a Playwright call (`page.wait_for_timeout`). Rows go to
-  `.local/research/network-handler-perf-data/python/`, with the load event, when the next command
-  returned, when the last handler returned, and the most handlers open and working at once.
-  `python benchmark_handlers.py [rounds]` needs `playwright` from either Playwright project's
-  requirements. [`python-benchmarks.yml`](.github/workflows/python-benchmarks.yml) runs it on a hosted
-  runner with the Chrome for Testing build of the .NET workflow, writes the table to the job summary
-  and uploads the rows as `python-benchmark-<run id>-<attempt>`:
+- **Playwright in Python, Node and Java.** [`python/benchmark_handlers.py`](python/benchmark_handlers.py)
+  measures whether Playwright's handlers run one at a time or overlap, under Python's sync and async
+  APIs, and its ports [`javascript/benchmark_handlers.js`](javascript/benchmark_handlers.js) and
+  [`java/playwright/BenchmarkHandlers.java`](java/playwright/BenchmarkHandlers.java) do the same in Node
+  and Java, on the control page the runner serves (`dotnet run benchmark.cs -- --serve`). Each load
+  starts its own browser from `BENCHMARK_CHROME`, holds every request (`page.route`) or listens for
+  responses, and per request blocks (`time.sleep`, `Atomics.wait`, `Thread.sleep`), awaits
+  (`asyncio.sleep`, `setTimeout`) or waits inside a Playwright call (`page.wait_for_timeout`,
+  `page.waitForTimeout`). Rows go to `.local/research/network-handler-perf-data/handlers/`, one file
+  per language, with the load event, when the next command returned, when the last handler returned,
+  and the most handlers open and working at once; `python benchmark_handlers.py --report <directory>`
+  prints them together. Python needs `playwright` from either Playwright project's requirements, Node
+  `npm install` in `javascript/`, and Java runs from `java/playwright` as
+  `java -cp <the project's classpath> BenchmarkHandlers.java [rounds]` with
+  `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, without which `Playwright.create()` downloads its own browsers.
+  [`handler-benchmarks.yml`](.github/workflows/handler-benchmarks.yml) runs the three on hosted runners,
+  one job per language, with the Chrome for Testing build of the .NET workflow, Java at the .NET
+  projects' Playwright version (`-Dplaywright.version`), uploads each language's rows as
+  `handler-benchmark-<run id>-<attempt>-<language>` and reports them together in the run's summary:
 
   ```bash
-  gh workflow run python-benchmarks.yml -f rounds=5 -f image=ubuntu-24.04
+  gh workflow run handler-benchmarks.yml -f rounds=5 -f image=ubuntu-24.04
   ```
 
 ## Running
