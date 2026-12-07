@@ -10,7 +10,7 @@ on:
         type: string
         default: ""
       latencies:
-        description: "Round-trip latencies in ms for --latency (a grid behind Toxiproxy on the runner); empty runs locally with no grid"
+        description: "Round-trip latencies in ms for --latency (a grid behind Toxiproxy on the runner); 'none' runs locally with no grid"
         type: string
         default: "0,50,100,150"
       rounds:
@@ -68,6 +68,8 @@ jobs:
           IN_ROUNDS: ${{ inputs.rounds }}
         run: |
           experiments=${IN_EXPERIMENTS:-$DEFAULT_EXPERIMENTS} latencies=$IN_LATENCIES rounds=$IN_ROUNDS
+          # GitHub replaces an empty input with its default, so a run without the grid has to be asked for by name.
+          [ "$latencies" != none ] || latencies=
           [[ $rounds =~ ^[1-9][0-9]*$ ]] || { echo "::error::rounds must be a positive number, not '$rounds'"; exit 1; }
           [[ -z $latencies || $latencies =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "::error::latencies must be like 0,50,100,150, not '$latencies'"; exit 1; }
           json=$(printf '%s' "$experiments" | tr ';' '\n' | jq -R -s -c '
