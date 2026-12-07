@@ -407,7 +407,13 @@ document request.
   `.local/research/network-handler-perf-data/python/`, with the load event, when the next command
   returned, when the last handler returned, and the most handlers open and working at once.
   `python benchmark_handlers.py [rounds]` needs `playwright` from either Playwright project's
-  requirements.
+  requirements. [`python-benchmarks.yml`](.github/workflows/python-benchmarks.yml) runs it on a hosted
+  runner with the Chrome for Testing build of the .NET workflow, writes the table to the job summary
+  and uploads the rows as `python-benchmark-<run id>-<attempt>`:
+
+  ```bash
+  gh workflow run python-benchmarks.yml -f rounds=5 -f image=ubuntu-24.04
+  ```
 
 ## Running
 
