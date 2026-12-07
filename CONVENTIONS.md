@@ -367,7 +367,8 @@ document request.
   between each pair of neighbouring latencies' medians, which shows how straight the line is. The page's timings are
   taken in the browser, so only what makes the browser wait for the test shows as a slope.
 - **On GitHub Actions.** [`dotnet-benchmarks.yml`](.github/workflows/dotnet-benchmarks.yml) runs the
-  runner on a hosted runner, `ubuntu-24.04` unless `macos-15` is chosen, twice a week and on demand.
+  runner on a hosted runner, `ubuntu-24.04` unless `macos-15` is chosen, on demand only; runs started
+  together run side by side.
   Each experiment, the runner's scenario and site arguments, is one job on its own machine, with every
   library and every latency in it, because the runner compares only within a machine. The workflow
   downloads the pinned Chrome for Testing build and its chromedriver, the grid jar and Toxiproxy, checks

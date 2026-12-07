@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       experiments:
-        description: "Experiments, separated by ';', each the runner's scenario and site arguments (one job each); empty runs the scheduled set"
+        description: "Experiments, separated by ';', each the runner's scenario and site arguments (one job each); empty runs the default set"
         type: string
         default: ""
       latencies:
@@ -24,17 +24,9 @@ on:
           - ubuntu-24.04
           - macos-15
         default: ubuntu-24.04
-  schedule:
-    # Twice a week, on different days and hours, to sample how far hosted runners differ.
-    - cron: "17 4 * * 0"
-    - cron: "43 15 * * 3"
 
 permissions:
   contents: read
-
-concurrency:
-  group: dotnet-benchmarks
-  cancel-in-progress: false
 
 # Named explicitly for pipefail: the unnamed default is bash -e, so the run step would end with tee's status, not the runner's.
 defaults:
@@ -55,9 +47,7 @@ env:
   TOXIPROXY: 2.13.0
   TOXIPROXY_SHA256_LINUX_AMD64: bf529e8bb9a05cd293f45a3f1d0aa66ff9469680dcdca7e0ebeae21f1b83de89
   TOXIPROXY_SHA256_DARWIN_ARM64: 21e5d0cbfc4af6e9967f617ee7a1645fa26181220fee3961630311a8de14705c
-  SCHEDULED_EXPERIMENTS: "LogTest control/; MatchTest control/"
-  SCHEDULED_LATENCIES: "0,50,100,150"
-  SCHEDULED_ROUNDS: "5"
+  DEFAULT_EXPERIMENTS: "LogTest control/; MatchTest control/"
   DOTNET_NOLOGO: "1"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
@@ -73,16 +63,11 @@ jobs:
       - name: Plan one job per experiment
         id: plan
         env:
-          EVENT: ${{ github.event_name }}
           IN_EXPERIMENTS: ${{ inputs.experiments }}
           IN_LATENCIES: ${{ inputs.latencies }}
           IN_ROUNDS: ${{ inputs.rounds }}
         run: |
-          if [ "$EVENT" = schedule ]; then
-            experiments=$SCHEDULED_EXPERIMENTS latencies=$SCHEDULED_LATENCIES rounds=$SCHEDULED_ROUNDS
-          else
-            experiments=${IN_EXPERIMENTS:-$SCHEDULED_EXPERIMENTS} latencies=$IN_LATENCIES rounds=$IN_ROUNDS
-          fi
+          experiments=${IN_EXPERIMENTS:-$DEFAULT_EXPERIMENTS} latencies=$IN_LATENCIES rounds=$IN_ROUNDS
           [[ $rounds =~ ^[1-9][0-9]*$ ]] || { echo "::error::rounds must be a positive number, not '$rounds'"; exit 1; }
           [[ -z $latencies || $latencies =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "::error::latencies must be like 0,50,100,150, not '$latencies'"; exit 1; }
           json=$(printf '%s' "$experiments" | tr ';' '\n' | jq -R -s -c '
@@ -95,7 +80,7 @@ jobs:
   benchmark:
     needs: plan
     name: ${{ matrix.experiment.args }}
-    runs-on: ${{ inputs.image || 'ubuntu-24.04' }}
+    runs-on: ${{ inputs.image }}
     # LogTest on the six control pages at four latencies for 5 rounds took 68 minutes on an M3 Pro.
     timeout-minutes: 350
     strategy:
