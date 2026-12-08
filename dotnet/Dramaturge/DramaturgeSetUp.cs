@@ -84,6 +84,7 @@ public class BrowserFromEnvironment : DramaturgeAssemblyFixture
         launcher.WithHeadlessOption(headless);
         // The benchmark runner pins one Chrome for Testing build and its chromedriver (CHROMEDRIVER_EXECUTABLE) for all three libraries.
         if (browser == BrowserKind.Chrome && Environment.GetEnvironmentVariable("BENCHMARK_CHROME") is { } binary) launcher.AtLocation(binary);
+        if (browser == BrowserKind.Firefox && Environment.GetEnvironmentVariable("BENCHMARK_FIREFOX") is { } firefox) launcher.AtLocation(firefox);
         if (Environment.GetEnvironmentVariable("BENCHMARK_DRAMATURGE_LAUNCH") == "chromedriver") launcher.LaunchUsingDriver();
         if (browser == BrowserKind.Firefox)
         {
@@ -196,7 +197,7 @@ public static class BenchmarkRow
             Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is { } grid ? new Uri(grid).Authority : "",
             Environment.GetEnvironmentVariable("BENCHMARK_LATENCY_MS") ?? "",
             Launch,
-            Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? "",
+            Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? Environment.GetEnvironmentVariable("BENCHMARK_FIREFOX") ?? "",
             Environment.GetEnvironmentVariable("BENCHMARK_ROUND") ?? "",
             Position.ToString(CultureInfo.InvariantCulture),
             Since(navigated),
@@ -266,7 +267,7 @@ public static class BenchmarkRow
             ["launch"] = Launch,
             ["user_context"] = UserContext,
             ["page"] = page is null ? null : JsonNode.Parse(page),
-            ["browser_binary"] = Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? "",
+            ["browser_binary"] = Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? Environment.GetEnvironmentVariable("BENCHMARK_FIREFOX") ?? "",
             ["warm_up_ms"] = Math.Round(warmUp.TotalMilliseconds),
             ["error"] = error is null ? null : OneLine(error),
             ["processes"] = new JsonArray([.. LaunchedProcesses(root, warmUp).Select(process => (JsonNode)new JsonObject { ["pid"] = process.Pid, ["parent"] = process.Parent, ["command"] = process.Command })]),

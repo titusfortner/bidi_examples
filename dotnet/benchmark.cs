@@ -1,6 +1,8 @@
 // Runs the Benchmark/ tests of the three .NET projects round by round and prints the comparison.
-//   dotnet run benchmark.cs -- [rounds] [site or scenario ...] [--data <dir>] [--chrome <binary>] [--busy] [--grid <url> | --latency [<ms>[,<ms>...]]]
-//                              [--run <name>] [--first-round <n>]
+//   dotnet run benchmark.cs -- [rounds] [site or scenario ...] [--data <dir>] [--chrome <binary>] [--browser chrome|firefox] [--busy]
+//                              [--grid <url> | --latency [<ms>[,<ms>...]]] [--run <name>] [--first-round <n>]
+// --browser firefox runs Selenium and Dramaturge on the Firefox and geckodriver that BENCHMARK_FIREFOX and BENCHMARK_GECKODRIVER name,
+// and Playwright on its own patched Firefox, which it cannot drive through a grid.
 // --latency starts a Selenium Grid (the jar SELENIUM_SERVER_JAR names) behind Toxiproxy and runs every round at each round-trip latency.
 // --run and --first-round let rounds run on separate machines join one run, each round still compared within its machine.
 //   dotnet run benchmark.cs -- <data dir>      prints every run in that directory and below, one line per run
@@ -31,6 +33,7 @@ var busy = false;
 string[]? only = null;
 string? grid = Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL");
 string? chrome = Environment.GetEnvironmentVariable("BENCHMARK_CHROME");
+var browserName = "chrome";
 int[] latencies = [];
 var data = Path.Combine("..", ".local", "research", "network-handler-perf-data");
 for (var i = 0; i < args.Length; i++)
@@ -38,6 +41,7 @@ for (var i = 0; i < args.Length; i++)
     if (args[i] == "--data") data = args[++i];
     else if (args[i] == "--grid") grid = args[++i];
     else if (args[i] == "--chrome") chrome = args[++i];
+    else if (args[i] == "--browser") browserName = args[++i];
     else if (args[i] == "--busy") busy = true;
     else if (args[i] == "--runners") only = args[++i].Split(',');
     else if (args[i] == "--latency") latencies = i + 1 < args.Length && Regex.IsMatch(args[i + 1], @"^\d+(,\d+)*$") ? [.. args[++i].Split(',').Select(int.Parse)] : [0, 50, 100, 150];
@@ -77,20 +81,43 @@ if (latencies.Length > 0 && (grid is not null || !File.Exists(jar)))
     return 1;
 }
 
-// One Chrome for Testing build for all three libraries, with the chromedriver of the same version; nothing is downloaded.
-if (chrome is null || !File.Exists(chrome))
+string binary, driver, browserVersion;
+if (browserName == "firefox")
 {
-    Console.Error.WriteLine("set BENCHMARK_CHROME (or --chrome) to a Chrome for Testing binary on this machine, for example one under ~/.cache/selenium/chrome/ or ~/Library/Caches/dramaturge/chrome/");
-    return 1;
+    // One stock Firefox build and its geckodriver for Selenium and Dramaturge; Playwright brings its own Firefox.
+    var firefox = Environment.GetEnvironmentVariable("BENCHMARK_FIREFOX");
+    var geckodriver = Environment.GetEnvironmentVariable("BENCHMARK_GECKODRIVER");
+    if (firefox is null || !File.Exists(firefox) || geckodriver is null || !File.Exists(geckodriver))
+    {
+        Console.Error.WriteLine("--browser firefox needs BENCHMARK_FIREFOX and BENCHMARK_GECKODRIVER set to a Firefox binary and a geckodriver on this machine");
+        return 1;
+    }
+    (binary, driver) = (firefox, geckodriver);
+    browserVersion = Regex.Match(Command(firefox, "--version"), @"\d+\.\d+(\.\d+)?").Value;
 }
-var chromeVersion = Regex.Match(Command(chrome, "--version"), @"\d+\.\d+\.\d+\.\d+").Value;
-var chromedriver = Environment.GetEnvironmentVariable("BENCHMARK_CHROMEDRIVER")
-    ?? Directory.GetDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "selenium", "chromedriver"))
-        .Select(platform => Path.Combine(platform, chromeVersion, "chromedriver")).FirstOrDefault(File.Exists);
-var chromedriverVersion = chromedriver is null ? "" : Regex.Match(Command(chromedriver, "--version"), @"\d+\.\d+\.\d+\.\d+").Value;
-if (chromedriver is null || chromedriverVersion != chromeVersion)
+else if (browserName == "chrome")
 {
-    Console.Error.WriteLine($"no chromedriver {chromeVersion} for {chrome}: set BENCHMARK_CHROMEDRIVER to one (found {chromedriver ?? "none"} {chromedriverVersion})");
+    // One Chrome for Testing build for all three libraries, with the chromedriver of the same version; nothing is downloaded.
+    if (chrome is null || !File.Exists(chrome))
+    {
+        Console.Error.WriteLine("set BENCHMARK_CHROME (or --chrome) to a Chrome for Testing binary on this machine, for example one under ~/.cache/selenium/chrome/ or ~/Library/Caches/dramaturge/chrome/");
+        return 1;
+    }
+    var chromeVersion = Regex.Match(Command(chrome, "--version"), @"\d+\.\d+\.\d+\.\d+").Value;
+    var chromedriver = Environment.GetEnvironmentVariable("BENCHMARK_CHROMEDRIVER")
+        ?? Directory.GetDirectories(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache", "selenium", "chromedriver"))
+            .Select(platform => Path.Combine(platform, chromeVersion, "chromedriver")).FirstOrDefault(File.Exists);
+    var chromedriverVersion = chromedriver is null ? "" : Regex.Match(Command(chromedriver, "--version"), @"\d+\.\d+\.\d+\.\d+").Value;
+    if (chromedriver is null || chromedriverVersion != chromeVersion)
+    {
+        Console.Error.WriteLine($"no chromedriver {chromeVersion} for {chrome}: set BENCHMARK_CHROMEDRIVER to one (found {chromedriver ?? "none"} {chromedriverVersion})");
+        return 1;
+    }
+    (binary, driver, browserVersion) = (chrome, chromedriver, chromeVersion);
+}
+else
+{
+    Console.Error.WriteLine($"--browser takes chrome or firefox, not {browserName}");
     return 1;
 }
 
@@ -140,7 +167,7 @@ var meta = new JsonObject
         ["Dramaturge"] = PackageVersion("Dramaturge/DramaturgeExamples.csproj", "Dramaturge"),
         ["MSTest"] = PackageVersion("Selenium/Selenium.csproj", "MSTest"),
     },
-    ["browser"] = new JsonObject { ["binary"] = chrome, ["version"] = Command(chrome, "--version").Trim(), ["chromedriver"] = chromedriver, ["chromedriver_version"] = Command(chromedriver, "--version").Trim() },
+    ["browser"] = new JsonObject { ["name"] = browserName, ["binary"] = binary, ["version"] = Command(binary, "--version").Trim(), ["driver"] = driver, ["driver_version"] = Command(driver, "--version").Trim() },
     ["machine_at_start"] = Machine(),
 };
 WriteMeta();
@@ -172,13 +199,14 @@ string Assembly(string library) => Path.Combine(binaries, library, projects.Sing
 // Dramaturge launches the browser itself by default and through chromedriver on request, so its own BiDi mapper can be told apart from chromedriver's.
 var runners = new List<(string Key, string Library, string Launch, Dictionary<string, string> Environment)>
 {
-    ("Selenium", "Selenium", grid is null && latencies.Length == 0 ? "chromedriver" : "grid", []),
+    ("Selenium", "Selenium", grid is null && latencies.Length == 0 ? browserName == "firefox" ? "geckodriver" : "chromedriver" : "grid", []),
     ("Playwright", "Playwright", grid is null && latencies.Length == 0 ? "pipe" : "grid", []),
     ("Dramaturge", "Dramaturge", grid is null && latencies.Length == 0 ? "websocket" : "grid", []),
 };
-if (grid is null && latencies.Length == 0) runners.Add(("Dramaturge-cd", "Dramaturge", "chromedriver", new() { ["BENCHMARK_DRAMATURGE_LAUNCH"] = "chromedriver" }));
+if (browserName == "chrome" && grid is null && latencies.Length == 0) runners.Add(("Dramaturge-cd", "Dramaturge", "chromedriver", new() { ["BENCHMARK_DRAMATURGE_LAUNCH"] = "chromedriver" }));
 // Selenium loads in the session's default user context, Playwright and Dramaturge in a new one; Selenium-uc is Selenium in a new one.
-if (grid is null && latencies.Length == 0) runners.Insert(1, ("Selenium-uc", "Selenium", "chromedriver", new() { ["BENCHMARK_SELENIUM_USER_CONTEXT"] = "new" }));
+if (browserName == "chrome" && grid is null && latencies.Length == 0) runners.Insert(1, ("Selenium-uc", "Selenium", "chromedriver", new() { ["BENCHMARK_SELENIUM_USER_CONTEXT"] = "new" }));
+if (browserName == "firefox" && (grid is not null || latencies.Length > 0)) runners.RemoveAll(runner => runner.Library == "Playwright");
 if (only is not null) runners.RemoveAll(runner => !only.Contains(runner.Key));
 
 var servers = new List<Process>();
@@ -197,11 +225,20 @@ try
         ["BENCHMARK"] = file,
         ["BENCHMARK_RUN"] = run,
         ["BENCHMARK_LAUNCHES"] = Beside(".launches.jsonl"),
-        ["BENCHMARK_CHROME"] = chrome,
-        ["BENCHMARK_CHROMEDRIVER"] = chromedriver,
-        ["CHROMEDRIVER_EXECUTABLE"] = chromedriver,
         ["DRAMATURGE_SKIP_DOWNLOAD"] = "true",
     };
+    if (browserName == "firefox")
+    {
+        environment["BROWSER"] = "firefox";
+        environment["BENCHMARK_FIREFOX"] = binary;
+        environment["BENCHMARK_GECKODRIVER"] = driver;
+    }
+    else
+    {
+        environment["BENCHMARK_CHROME"] = binary;
+        environment["BENCHMARK_CHROMEDRIVER"] = driver;
+        environment["CHROMEDRIVER_EXECUTABLE"] = driver;
+    }
     if (latencies.Length > 0)
     {
         var (toxiproxyPort, proxyPort, gridPort) = (FreePort(), FreePort(), FreePort());
@@ -216,10 +253,10 @@ try
             override-max-sessions = true
 
             [[node.driver-configuration]]
-            display-name = "chrome"
+            display-name = "{browserName}"
             max-sessions = 100
-            webdriver-executable = "{chromedriver}"
-            stereotype = '{new JsonObject { ["browserName"] = "chrome", ["goog:chromeOptions"] = new JsonObject { ["binary"] = chrome } }.ToJsonString()}'
+            webdriver-executable = "{driver}"
+            stereotype = '{new JsonObject { ["browserName"] = browserName, [browserName == "firefox" ? "moz:firefoxOptions" : "goog:chromeOptions"] = new JsonObject { ["binary"] = binary } }.ToJsonString()}'
             """);
         Serve("toxiproxy-server", $"-host 127.0.0.1 -port {toxiproxyPort}", log);
         // The grid builds each session's WebSocket URLs from --grid-url, so BiDi and CDP traffic goes through the proxy too.
@@ -244,7 +281,7 @@ try
     WriteMeta();
 
     if (grid is not null) environment["SELENIUM_REMOTE_URL"] = grid;
-    Console.WriteLine($"run {run}: {(firstRound == 1 ? $"{rounds} rounds" : $"rounds {firstRound} to {lastRound}")}, filter {filter}, {(grid is null ? "local browsers" : $"grid {new Uri(grid).Authority}")}, Chrome for Testing {chromeVersion}, rows to {file}");
+    Console.WriteLine($"run {run}: {(firstRound == 1 ? $"{rounds} rounds" : $"rounds {firstRound} to {lastRound}")}, filter {filter}, {(grid is null ? "local browsers" : $"grid {new Uri(grid).Authority}")}, {(browserName == "firefox" ? "Firefox" : "Chrome for Testing")} {browserVersion}, rows to {file}");
     var runClock = Stopwatch.StartNew();
     for (var round = firstRound; round <= lastRound; round++)
     {
@@ -382,8 +419,8 @@ void AppendFailure((string Key, string Library, string Launch, Dictionary<string
     var values = new Dictionary<string, string>
     {
         ["run"] = run, ["load"] = load, ["time"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
-        ["library"] = runner.Library, ["browser"] = runner.Library == "Playwright" ? "chromium" : "chrome", ["test"] = result.Test, ["site"] = result.Site,
-        ["grid"] = grid is null ? "" : new Uri(grid).Authority, ["latency_ms"] = latency, ["launch"] = runner.Launch, ["browser_binary"] = chrome,
+        ["library"] = runner.Library, ["browser"] = browserName == "firefox" ? "firefox" : runner.Library == "Playwright" ? "chromium" : "chrome", ["test"] = result.Test, ["site"] = result.Site,
+        ["grid"] = grid is null ? "" : new Uri(grid).Authority, ["latency_ms"] = latency, ["launch"] = runner.Launch, ["browser_binary"] = runner.Library == "Playwright" && browserName == "firefox" ? "" : binary,
         ["round"] = round.ToString(CultureInfo.InvariantCulture), ["outcome"] = "failed",
         ["user_context"] = runner.Environment.GetValueOrDefault("BENCHMARK_SELENIUM_USER_CONTEXT", runner.Library == "Selenium" ? "default" : "new"),
     };
@@ -420,9 +457,11 @@ JsonObject Machine()
         .Select(parts => (Pid: int.Parse(parts[0]), Parent: int.Parse(parts[1]), Cpu: double.Parse(parts[2], CultureInfo.InvariantCulture), Age: Seconds(parts[3]), Command: parts[4])).ToList();
     var ours = Below(Environment.ProcessId);
     var others = processes.Where(process => !ours.Contains(process.Pid)).ToList();
-    var browsers = others.Where(process => !process.Command.Contains("--type=") && Regex.IsMatch(process.Command.Split(" --")[0], @"/(Google Chrome( for Testing)?|Chromium|chrome|chrome-headless-shell|headless_shell|Microsoft Edge)$")
+    var browsers = others.Where(process => (!process.Command.Contains("--type=") && Regex.IsMatch(process.Command.Split(" --")[0], @"/(Google Chrome( for Testing)?|Chromium|chrome|chrome-headless-shell|headless_shell|Microsoft Edge)$")
         && (process.Command.Contains("--enable-automation") || process.Command.Contains("--remote-debugging") || process.Command.Contains("--test-type=webdriver")
             || Regex.IsMatch(process.Command, "Chrome for Testing|ms-playwright|chrome-headless-shell|Chromium.app")))
+        || (!process.Command.Contains("-contentproc") && Regex.IsMatch(process.Command.Split(" -")[0], @"/firefox(-bin)?$")
+            && Regex.IsMatch(process.Command, "-marionette|--remote-debugging-port|-juggler|ms-playwright|rust_mozprofile")))
         .Select(process =>
         {
             var tree = Below(process.Pid);

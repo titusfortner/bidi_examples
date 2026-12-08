@@ -34,7 +34,16 @@ public abstract class DriverTest
                 var firefox = new FirefoxOptions { UseWebSocketUrl = true };
                 if (headless) firefox.AddArgument("-headless");
                 firefox.SetPreference("devtools.jsonview.enabled", false);
-                Driver = grid is null ? new FirefoxDriver(firefox) : new RemoteWebDriver(grid, firefox);
+                if (grid is not null)
+                {
+                    Driver = new RemoteWebDriver(grid, firefox);
+                    break;
+                }
+                // The benchmark runner pins one Firefox build and its geckodriver for Selenium and Dramaturge.
+                if (Environment.GetEnvironmentVariable("BENCHMARK_FIREFOX") is { } firefoxBinary) firefox.BinaryLocation = firefoxBinary;
+                Driver = Environment.GetEnvironmentVariable("BENCHMARK_GECKODRIVER") is { } geckodriver
+                    ? new FirefoxDriver(FirefoxDriverService.CreateDefaultService(Path.GetDirectoryName(geckodriver)!, Path.GetFileName(geckodriver)), firefox)
+                    : new FirefoxDriver(firefox);
                 break;
             case "edge":
                 var edge = new EdgeOptions { UseWebSocketUrl = true };
@@ -163,7 +172,8 @@ public static class BenchmarkRow
     // The number of browsers this process has started, the warm-up load's being the first.
     public static int Position { get; set; }
 
-    public static string Launch => Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is null ? "chromedriver" : "grid";
+    public static string Launch => Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is not null ? "grid"
+        : Environment.GetEnvironmentVariable("BROWSER") == "firefox" ? "geckodriver" : "chromedriver";
 
     public static string UserContext => Environment.GetEnvironmentVariable("BENCHMARK_SELENIUM_USER_CONTEXT") ?? "default";
 
@@ -210,7 +220,7 @@ public static class BenchmarkRow
             Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is { } grid ? new Uri(grid).Authority : "",
             Environment.GetEnvironmentVariable("BENCHMARK_LATENCY_MS") ?? "",
             Launch,
-            Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? "",
+            Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? Environment.GetEnvironmentVariable("BENCHMARK_FIREFOX") ?? "",
             Environment.GetEnvironmentVariable("BENCHMARK_ROUND") ?? "",
             Position.ToString(CultureInfo.InvariantCulture),
             Since(navigated),
@@ -280,7 +290,7 @@ public static class BenchmarkRow
             ["launch"] = Launch,
             ["user_context"] = UserContext,
             ["page"] = page is null ? null : JsonNode.Parse(page),
-            ["browser_binary"] = Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? "",
+            ["browser_binary"] = Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? Environment.GetEnvironmentVariable("BENCHMARK_FIREFOX") ?? "",
             ["warm_up_ms"] = Math.Round(warmUp.TotalMilliseconds),
             ["error"] = error is null ? null : OneLine(error),
             ["processes"] = new JsonArray([.. LaunchedProcesses(root, warmUp).Select(process => (JsonNode)new JsonObject { ["pid"] = process.Pid, ["parent"] = process.Parent, ["command"] = process.Command })]),
