@@ -111,7 +111,7 @@ public abstract class NewBrowserPageTest
     {
         BenchmarkRow.Position++;
         // The news page's load event can take longer than the 30 s default, and a timed-out load writes no row.
-        group = await BrowserGroup.LaunchAsync(BrowserFromEnvironment.CreateLauncher(), new DramaturgeOptions { NavigationTimeout = TimeSpan.FromMinutes(5) });
+        group = await BrowserGroup.LaunchAsync(BrowserFromEnvironment.CreateLauncher(), new DramaturgeOptions { NavigationTimeout = TimeSpan.FromMinutes(10) });
         Browser = await group.CreateBrowserAsync(new BrowserOptions { Viewport = new() { Width = 1280, Height = 720 } });
         Page = await Browser.NewPageAsync();
     }
