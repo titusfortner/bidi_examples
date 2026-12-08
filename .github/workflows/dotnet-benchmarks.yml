@@ -133,9 +133,9 @@ jobs:
 
       - name: Install the browser and its driver, the Selenium Grid jar and Toxiproxy
         env:
-          BROWSER: ${{ inputs.browser }}
+          BENCHMARK_BROWSER: ${{ inputs.browser }}
         run: |
-          [ "$BROWSER" = chrome ] || [ "$RUNNER_OS-$RUNNER_ARCH" = Linux-X64 ] || { echo "::error::Firefox is pinned only for Linux X64"; exit 1; }
+          [ "$BENCHMARK_BROWSER" = chrome ] || [ "$RUNNER_OS-$RUNNER_ARCH" = Linux-X64 ] || { echo "::error::Firefox is pinned only for Linux X64"; exit 1; }
           case "$RUNNER_OS-$RUNNER_ARCH" in
             Linux-X64)
               cft=linux64 chrome_md5=$CHROME_MD5_LINUX64 driver_md5=$CHROMEDRIVER_MD5_LINUX64
@@ -159,7 +159,7 @@ jobs:
           fetch "https://github.com/Shopify/toxiproxy/releases/download/v$TOXIPROXY/toxiproxy-server-$toxiproxy" \
             bin/toxiproxy-server sha256 "$toxiproxy_sha256"
           chmod +x bin/toxiproxy-server
-          if [ "$BROWSER" = firefox ]; then
+          if [ "$BENCHMARK_BROWSER" = firefox ]; then
             fetch "https://archive.mozilla.org/pub/firefox/releases/$FIREFOX/linux-x86_64/en-US/firefox-$FIREFOX.tar.xz" \
               firefox.tar.xz sha256 "$FIREFOX_SHA256_LINUX64"
             fetch "https://github.com/mozilla/geckodriver/releases/download/v$GECKODRIVER/geckodriver-v$GECKODRIVER-linux64.tar.gz" \
@@ -184,7 +184,7 @@ jobs:
               sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             fi
           fi
-          if [ "$BROWSER" = firefox ]; then
+          if [ "$BENCHMARK_BROWSER" = firefox ]; then
             "$tools/firefox/firefox" --version | grep -F "Firefox $FIREFOX"
             "$tools/geckodriver" --version | grep -F "geckodriver $GECKODRIVER"
             { echo "BENCHMARK_FIREFOX=$tools/firefox/firefox"; echo "BENCHMARK_GECKODRIVER=$tools/geckodriver"; } >> "$GITHUB_ENV"
@@ -218,7 +218,7 @@ jobs:
           ROUND: ${{ matrix.round }}
           LATENCIES: ${{ needs.plan.outputs.latencies }}
           BENCHMARK_EXPERIMENT: ${{ matrix.experiment.name }}
-          BROWSER: ${{ inputs.browser }}
+          BENCHMARK_BROWSER: ${{ inputs.browser }}
           RUN: gh${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.experiment.name }}
         run: |
           set -f
@@ -226,7 +226,7 @@ jobs:
           latency=()
           [ -z "$LATENCIES" ] || latency=(--latency "$LATENCIES")
           # ARGS is split into words on purpose: it is the runner's argument list.
-          dotnet run benchmark.cs -- 1 $ARGS "${latency[@]}" --browser "$BROWSER" --run "$RUN" --first-round "$ROUND" --data "$DATA" 2>&1 | tee "$DATA/console.txt"
+          dotnet run benchmark.cs -- 1 $ARGS "${latency[@]}" --browser "$BENCHMARK_BROWSER" --run "$RUN" --first-round "$ROUND" --data "$DATA" 2>&1 | tee "$DATA/console.txt"
 
       - name: Write the tables to the job summary
         if: always() && env.DATA != ''
@@ -236,7 +236,7 @@ jobs:
           ROUNDS: ${{ needs.plan.outputs.rounds }}
           LATENCIES: ${{ needs.plan.outputs.latencies }}
           OUTCOME: ${{ steps.run.outcome }}
-          BROWSER: ${{ inputs.browser }}
+          BENCHMARK_BROWSER: ${{ inputs.browser }}
         run: |
           shopt -s nullglob
           metas=("$DATA"/*.meta.json)
@@ -248,7 +248,7 @@ jobs:
           {
             echo "## $EXPERIMENT, round $ROUND"
             echo
-            echo "round $ROUND of $ROUNDS, $BROWSER, latencies ${LATENCIES:-none (no grid)}, $ImageOS $ImageVersion $RUNNER_ARCH, run step: $OUTCOME"
+            echo "round $ROUND of $ROUNDS, $BENCHMARK_BROWSER, latencies ${LATENCIES:-none (no grid)}, $ImageOS $ImageVersion $RUNNER_ARCH, run step: $OUTCOME"
             echo
             for meta in "${metas[@]}"; do
               jq -r '"run \(.run): \(if .run_seconds then "\(.run_seconds) s" else "did not finish" end), failed loads \(.failed_loads // "not recorded"), \(.machine.cpu), \(.machine.cores) cores, apparmor_restrict_unprivileged_userns \(.machine.apparmor_restrict_unprivileged_userns // "-")"' "$meta"
@@ -300,7 +300,7 @@ jobs:
           ROUNDS: ${{ needs.plan.outputs.rounds }}
           LATENCIES: ${{ needs.plan.outputs.latencies }}
           IMAGE: ${{ inputs.image }}
-          BROWSER: ${{ inputs.browser }}
+          BENCHMARK_BROWSER: ${{ inputs.browser }}
           PREFIX: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           shopt -s nullglob
@@ -316,7 +316,7 @@ jobs:
             {
               echo "## $args"
               echo
-              echo "${#jobs[@]} of $ROUNDS rounds have data, $BROWSER, latencies ${LATENCIES:-none (no grid)}, $IMAGE"
+              echo "${#jobs[@]} of $ROUNDS rounds have data, $BENCHMARK_BROWSER, latencies ${LATENCIES:-none (no grid)}, $IMAGE"
               echo
               echo '```text'
               head -c $(( 900000 / count )) "$reports/$name.txt"
