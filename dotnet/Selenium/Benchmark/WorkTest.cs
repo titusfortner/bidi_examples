@@ -222,8 +222,10 @@ public class WorkTest : DriverTest
             {
                 if (!e.IsBlocked) return;
                 await DoAsync(work, file, e.Request.Url, null);
-                // Chrome rejects continuing a response without a reason phrase, and HTTP/2 responses carry none.
-                await bidi.Network.ContinueResponseAsync(e.Request.Request, new() { StatusCode = e.Response.Status, ReasonPhrase = string.IsNullOrEmpty(e.Response.StatusText) ? "OK" : e.Response.StatusText });
+                // Chrome rejects continuing a response without a reason phrase, and HTTP/2 responses carry none;
+                // it also rejects the status -1 it reports for some responses (fonts, iframes), so those keep their own.
+                if (e.Response.Status < 0) await bidi.Network.ContinueResponseAsync(e.Request.Request);
+                else await bidi.Network.ContinueResponseAsync(e.Request.Request, new() { StatusCode = e.Response.Status, ReasonPhrase = string.IsNullOrEmpty(e.Response.StatusText) ? "OK" : e.Response.StatusText });
                 holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
                 finished.Enqueue((e.Request.Url, requested.TryGetValue(e.Request.Request.Id, out var sent) ? sent : null, Now()));
             }
