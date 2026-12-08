@@ -88,7 +88,14 @@ public class LiveTest : DriverTest
             var start = Stopwatch.GetTimestamp();
             try
             {
-                var body = e.Request.BodySize > 0 ? (string)await bidi.Network.GetDataAsync(DataType.Request, e.Request.Request, new() { Collector = collector.Collector }) : null;
+                var body = e.Request.BodySize > 0
+                    ? await bidi.Network.GetDataAsync(DataType.Request, e.Request.Request, new() { Collector = collector.Collector }) switch
+                    {
+                        StringBytesValue text => text.Value,
+                        Base64BytesValue bytes => Convert.ToBase64String(bytes.Value.Span),
+                        _ => null,
+                    }
+                    : null;
                 var headers = string.Join("\n", e.Request.Headers.Select(header => $"{header.Name}: {(header.Value is StringBytesValue text ? text.Value : "(binary)")}"));
                 lock (file) file.WriteLine($"{e.Request.Method} {e.Request.Url}\n{headers}\n\n{body}\n");
                 if (processing > TimeSpan.Zero) await Task.Delay(processing);
