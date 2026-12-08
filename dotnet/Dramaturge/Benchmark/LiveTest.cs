@@ -6,7 +6,7 @@ using WebDriverBiDi.Session;
 
 namespace DramaturgeExamples.Benchmark;
 
-// Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of
+// Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 50 ms of
 // awaited work to Intercept, and Single does what Process does for only one request the page makes while loading, filtered by URL. Compare with LogTest.Baseline.
 // Observe and the request bodies use the group's WebDriverBiDi driver: Page has no request event and Route has no body.
 [TestClass]
@@ -99,13 +99,13 @@ public class LiveTest : NewBrowserPageTest
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public Task Process(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20));
+    public Task Process(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(50));
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public Task Single(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20), Targets[site]);
+    public Task Single(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(50), Targets[site]);
 
     private async Task InterceptAsync(string site, TimeSpan processing, string? only = null)
     {
