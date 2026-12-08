@@ -7,7 +7,7 @@ using OpenQA.Selenium.BiDi.Network;
 namespace Selenium.Benchmark;
 
 // Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of
-// awaited work to Intercept, and Mock stubs one endpoint the page requests while loading. Compare with LogTest.Baseline.
+// awaited work to Intercept, and Single does what Process does for only one request the page makes while loading, filtered by URL. Compare with LogTest.Baseline.
 // Classic navigation and scripts hang in Chrome while a request is intercepted (SeleniumHQ/selenium#17373),
 // so every test here navigates and reads the page through the BiDi browsing context.
 [TestClass]
@@ -35,13 +35,11 @@ public class LiveTest : DriverTest
         }
         """;
 
-    private const string Svg = """<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>""";
-
-    private static readonly Dictionary<string, (string Url, string ContentType, string Body)> Mocks = new()
+    private static readonly Dictionary<string, string> Targets = new()
     {
-        ["https://en.wikipedia.org/wiki/Moon"] = ("https://en.wikipedia.org/static/images/icons/enwiki-25.svg", "image/svg+xml", Svg),
-        ["https://www.foxnews.com/"] = ("https://prod-hp.foxnews.com/published/engagement/data.json", "application/json", "{}"),
-        ["https://github.com/SeleniumHQ/selenium"] = ("https://github.com/SeleniumHQ/selenium/actions/workflows/ci.yml/badge.svg?event=push", "image/svg+xml", Svg),
+        ["https://en.wikipedia.org/wiki/Moon"] = "https://en.wikipedia.org/static/images/icons/enwiki-25.svg",
+        ["https://www.foxnews.com/"] = "https://prod-hp.foxnews.com/published/engagement/data.json",
+        ["https://github.com/SeleniumHQ/selenium"] = "https://github.com/SeleniumHQ/selenium/actions/workflows/ci.yml/badge.svg?event=push",
     };
 
     [TestMethod]
@@ -66,49 +64,9 @@ public class LiveTest : DriverTest
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public async Task Mock(string site)
-    {
-        var mock = Mocks[site];
-        await using var bidi = await Driver.AsBiDiAsync();
-        var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
-        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
-        var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
-        var errors = new ConcurrentQueue<Exception>();
-        await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent], new() { UrlPatterns = [mock.Url] });
-        await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
-        {
-            if (!e.IsBlocked) return;
-            double started = e.Timestamp.ToUnixTimeMilliseconds();
-            log.Enqueue((e.Request.Method, e.Request.Url, null, true, started));
-            var start = Stopwatch.GetTimestamp();
-            try
-            {
-                await bidi.Network.ProvideResponseAsync(e.Request.Request, new()
-                {
-                    StatusCode = 200,
-                    ReasonPhrase = "OK",
-                    Headers = [new Header("Content-Type", mock.ContentType)],
-                    Body = mock.Body
-                });
-                holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
-            }
-            catch (Exception exception)
-            {
-                errors.Enqueue(exception);
-            }
-        });
+    public Task Single(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(20), only: Targets[site]);
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
-        var navigated = BenchmarkRow.Now();
-        await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
-        var nextCommand = BenchmarkRow.Now();
-        var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
-
-        Assert.IsTrue(holds.Any(), $"{mock.Url} was not mocked");
-        BenchmarkRow.Append(TestContext, site, page!, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
-    }
-
-    private async Task LogRequestsAsync(string site, bool intercept, TimeSpan processing)
+    private async Task LogRequestsAsync(string site, bool intercept, TimeSpan processing, string? only = null)
     {
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
@@ -120,9 +78,10 @@ public class LiveTest : DriverTest
         var done = 0;
         await using var file = TemporaryFile();
         var collector = await bidi.Network.AddDataCollectorAsync([DataType.Request], 10_000_000);
-        if (intercept) await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent]);
+        if (intercept) await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent], new() { UrlPatterns = only is null ? null : [only] });
         await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
         {
+            if (only is not null && !e.IsBlocked) return;
             Interlocked.Increment(ref called);
             double started = e.Timestamp.ToUnixTimeMilliseconds();
             log.Enqueue((e.Request.Method, e.Request.Url, null, e.IsBlocked, started));
@@ -157,6 +116,7 @@ public class LiveTest : DriverTest
         await WaitForHandlersAsync(() => Volatile.Read(ref called), () => Volatile.Read(ref done));
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
+        if (only is not null) Assert.IsTrue(holds.Any(), $"{only} was not intercepted");
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page!);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
         BenchmarkRow.Append(TestContext, site, page!, log, holds, last, handled: finished, navigated: navigated, nextCommand: nextCommand, errors: errors);

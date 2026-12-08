@@ -6,7 +6,7 @@ using Microsoft.Playwright;
 namespace Playwright.Benchmark;
 
 // Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of
-// awaited work to Intercept, and Mock stubs one endpoint the page requests while loading. Compare with LogTest.Baseline.
+// awaited work to Intercept, and Single does what Process does for only one request the page makes while loading, filtered by URL. Compare with LogTest.Baseline.
 [TestClass]
 [BenchmarkOnly]
 public class LiveTest : BrowserTest
@@ -31,13 +31,11 @@ public class LiveTest : BrowserTest
         }
         """;
 
-    private const string Svg = """<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>""";
-
-    private static readonly Dictionary<string, (string Url, string ContentType, string Body)> Mocks = new()
+    private static readonly Dictionary<string, string> Targets = new()
     {
-        ["https://en.wikipedia.org/wiki/Moon"] = ("https://en.wikipedia.org/static/images/icons/enwiki-25.svg", "image/svg+xml", Svg),
-        ["https://www.foxnews.com/"] = ("https://prod-hp.foxnews.com/published/engagement/data.json", "application/json", "{}"),
-        ["https://github.com/SeleniumHQ/selenium"] = ("https://github.com/SeleniumHQ/selenium/actions/workflows/ci.yml/badge.svg?event=push", "image/svg+xml", Svg),
+        ["https://en.wikipedia.org/wiki/Moon"] = "https://en.wikipedia.org/static/images/icons/enwiki-25.svg",
+        ["https://www.foxnews.com/"] = "https://prod-hp.foxnews.com/published/engagement/data.json",
+        ["https://github.com/SeleniumHQ/selenium"] = "https://github.com/SeleniumHQ/selenium/actions/workflows/ci.yml/badge.svg?event=push",
     };
 
     [TestMethod]
@@ -84,39 +82,9 @@ public class LiveTest : BrowserTest
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public async Task Mock(string site)
-    {
-        var mock = Mocks[site];
-        var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
-        var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
-        var errors = new ConcurrentQueue<Exception>();
-        await Page.RouteAsync(new Regex($"^{Regex.Escape(mock.Url)}$"), async route =>
-        {
-            var started = BenchmarkRow.Now();
-            log.Enqueue((route.Request.Method, route.Request.Url, null, true, started));
-            var start = Stopwatch.GetTimestamp();
-            try
-            {
-                await route.FulfillAsync(new() { Status = 200, ContentType = mock.ContentType, Body = mock.Body });
-                holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
-            }
-            catch (Exception exception)
-            {
-                errors.Enqueue(exception);
-            }
-        });
+    public Task Single(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20), Targets[site]);
 
-        await Page.GotoAsync(site);
-        var navigated = BenchmarkRow.Now();
-        await Page.EvaluateAsync<string>("() => document.title");
-        var nextCommand = BenchmarkRow.Now();
-        var page = await Page.EvaluateAsync<string>(ReadPage);
-
-        Assert.IsTrue(holds.Any(), $"{mock.Url} was not mocked");
-        BenchmarkRow.Append(TestContext, site, page, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
-    }
-
-    private async Task InterceptAsync(string site, TimeSpan processing)
+    private async Task InterceptAsync(string site, TimeSpan processing, string? only = null)
     {
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
         var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
@@ -124,7 +92,7 @@ public class LiveTest : BrowserTest
         var errors = new ConcurrentQueue<Exception>();
         var done = 0;
         await using var file = TemporaryFile();
-        await Page.RouteAsync("**/*", async route =>
+        await Page.RouteAsync(only is null ? new Regex(".*") : new Regex($"^{Regex.Escape(only)}$"), async route =>
         {
             var started = BenchmarkRow.Now();
             log.Enqueue((route.Request.Method, route.Request.Url, null, true, started));
@@ -154,6 +122,7 @@ public class LiveTest : BrowserTest
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
+        if (only is not null) Assert.IsTrue(holds.Any(), $"{only} was not intercepted");
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
         BenchmarkRow.Append(TestContext, site, page, log, holds, last, handled: finished, navigated: navigated, nextCommand: nextCommand, errors: errors);

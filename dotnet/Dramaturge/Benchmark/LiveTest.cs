@@ -7,7 +7,7 @@ using WebDriverBiDi.Session;
 namespace DramaturgeExamples.Benchmark;
 
 // Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of
-// awaited work to Intercept, and Mock stubs one endpoint the page requests while loading. Compare with LogTest.Baseline.
+// awaited work to Intercept, and Single does what Process does for only one request the page makes while loading, filtered by URL. Compare with LogTest.Baseline.
 // Observe and the request bodies use the group's WebDriverBiDi driver: Page has no request event and Route has no body.
 [TestClass]
 [BenchmarkOnly]
@@ -33,13 +33,11 @@ public class LiveTest : NewBrowserPageTest
         }
         """;
 
-    private const string Svg = """<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>""";
-
-    private static readonly Dictionary<string, (string Url, string ContentType, string Body)> Mocks = new()
+    private static readonly Dictionary<string, string> Targets = new()
     {
-        ["https://en.wikipedia.org/wiki/Moon"] = ("https://en.wikipedia.org/static/images/icons/enwiki-25.svg", "image/svg+xml", Svg),
-        ["https://www.foxnews.com/"] = ("https://prod-hp.foxnews.com/published/engagement/data.json", "application/json", "{}"),
-        ["https://github.com/SeleniumHQ/selenium"] = ("https://github.com/SeleniumHQ/selenium/actions/workflows/ci.yml/badge.svg?event=push", "image/svg+xml", Svg),
+        ["https://en.wikipedia.org/wiki/Moon"] = "https://en.wikipedia.org/static/images/icons/enwiki-25.svg",
+        ["https://www.foxnews.com/"] = "https://prod-hp.foxnews.com/published/engagement/data.json",
+        ["https://github.com/SeleniumHQ/selenium"] = "https://github.com/SeleniumHQ/selenium/actions/workflows/ci.yml/badge.svg?event=push",
     };
 
     [TestMethod]
@@ -107,39 +105,9 @@ public class LiveTest : NewBrowserPageTest
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public async Task Mock(string site)
-    {
-        (string Url, string ContentType, string Body) mock = Mocks[site];
-        ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)> log = new();
-        ConcurrentQueue<(double Started, TimeSpan Hold)> holds = new();
-        ConcurrentQueue<Exception> errors = new();
-        await Page.RouteAsync(request => request.Url == mock.Url, async route =>
-        {
-            double started = route.Request.Timings.TimeOrigin;
-            log.Enqueue((route.Request.Method, route.Request.Url, null, true, started));
-            long start = Stopwatch.GetTimestamp();
-            try
-            {
-                await route.FulfillAsync(200, mock.Body, new Dictionary<string, string> { ["Content-Type"] = mock.ContentType });
-                holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
-            }
-            catch (Exception exception)
-            {
-                errors.Enqueue(exception);
-            }
-        }, filter: new UrlPatternString(mock.Url));
+    public Task Single(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20), Targets[site]);
 
-        await Page.NavigateAsync(site);
-        double navigated = BenchmarkRow.Now();
-        await Page.EvaluateAsync<string>("() => document.title");
-        double nextCommand = BenchmarkRow.Now();
-        string page = await Page.EvaluateAsync<string>(ReadPage);
-
-        Assert.IsTrue(holds.Any(), $"{mock.Url} was not mocked");
-        BenchmarkRow.Append(TestContext, site, page, log, holds, navigated: navigated, nextCommand: nextCommand, errors: errors);
-    }
-
-    private async Task InterceptAsync(string site, TimeSpan processing)
+    private async Task InterceptAsync(string site, TimeSpan processing, string? only = null)
     {
         ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)> log = new();
         ConcurrentQueue<(double Started, TimeSpan Hold)> holds = new();
@@ -148,7 +116,7 @@ public class LiveTest : NewBrowserPageTest
         int done = 0;
         await using StreamWriter file = TemporaryFile();
         string collector = await AddCollectorAsync();
-        await Page.RouteAsync(_ => true, async route =>
+        await Page.RouteAsync(request => only is null || request.Url == only, async route =>
         {
             double started = route.Request.Timings.TimeOrigin;
             log.Enqueue((route.Request.Method, route.Request.Url, null, true, started));
@@ -169,7 +137,7 @@ public class LiveTest : NewBrowserPageTest
             {
                 Interlocked.Increment(ref done);
             }
-        });
+        }, filter: only is null ? null : new UrlPatternString(only));
 
         await Page.NavigateAsync(site);
         double navigated = BenchmarkRow.Now();
@@ -177,6 +145,8 @@ public class LiveTest : NewBrowserPageTest
         double nextCommand = BenchmarkRow.Now();
         await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
         string page = await Page.EvaluateAsync<string>(ReadPage);
+
+        if (only is not null) Assert.IsTrue(holds.Any(), $"{only} was not intercepted");
 
         Func<string, double?, bool?> beforeLoad = BenchmarkRow.StartedBeforeLoad(page);
         double? last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
