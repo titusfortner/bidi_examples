@@ -6,7 +6,7 @@ using OpenQA.Selenium.BiDi.Network;
 
 namespace Selenium.Benchmark;
 
-// Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 50 ms of
+// Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of
 // awaited work to Intercept, and Single does what Process does for only one request the page makes while loading, filtered by URL. Compare with LogTest.Baseline.
 // Classic navigation and scripts hang in Chrome while a request is intercepted (SeleniumHQ/selenium#17373),
 // so every test here navigates and reads the page through the BiDi browsing context.
@@ -58,13 +58,13 @@ public class LiveTest : DriverTest
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public Task Process(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(50));
+    public Task Process(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.foxnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public Task Single(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(50), only: Targets[site]);
+    public Task Single(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(20), only: Targets[site]);
 
     private async Task LogRequestsAsync(string site, bool intercept, TimeSpan processing, string? only = null)
     {
