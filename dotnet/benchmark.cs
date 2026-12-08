@@ -167,7 +167,7 @@ var meta = new JsonObject
         ["Dramaturge"] = PackageVersion("Dramaturge/DramaturgeExamples.csproj", "Dramaturge"),
         ["MSTest"] = PackageVersion("Selenium/Selenium.csproj", "MSTest"),
     },
-    ["browser"] = new JsonObject { ["name"] = browserName, ["binary"] = binary, ["version"] = Command(binary, "--version").Trim(), ["driver"] = driver, ["driver_version"] = Command(driver, "--version").Trim() },
+    ["browser"] = new JsonObject { ["name"] = browserName, ["binary"] = binary, ["version"] = Command(binary, "--version").Trim(), ["driver"] = driver, ["driver_version"] = Command(driver, "--version").Trim(), ["headed"] = Environment.GetEnvironmentVariable("HEADED") is not null },
     ["machine_at_start"] = Machine(),
 };
 WriteMeta();

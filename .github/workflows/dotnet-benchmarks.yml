@@ -219,14 +219,18 @@ jobs:
           LATENCIES: ${{ needs.plan.outputs.latencies }}
           BENCHMARK_EXPERIMENT: ${{ matrix.experiment.name }}
           BENCHMARK_BROWSER: ${{ inputs.browser }}
+          # Ad servers skip browsers that identify as headless, so headless loads of ad-heavy pages hold far fewer requests.
+          HEADED: "1"
           RUN: gh${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.experiment.name }}
         run: |
           set -f
           mkdir -p "$DATA"
           latency=()
           [ -z "$LATENCIES" ] || latency=(--latency "$LATENCIES")
+          display=()
+          [ "$RUNNER_OS" != Linux ] || display=(xvfb-run --auto-servernum --server-args "-screen 0 1920x1080x24")
           # ARGS is split into words on purpose: it is the runner's argument list.
-          dotnet run benchmark.cs -- 1 $ARGS "${latency[@]}" --browser "$BENCHMARK_BROWSER" --run "$RUN" --first-round "$ROUND" --data "$DATA" 2>&1 | tee "$DATA/console.txt"
+          "${display[@]}" dotnet run benchmark.cs -- 1 $ARGS "${latency[@]}" --browser "$BENCHMARK_BROWSER" --run "$RUN" --first-round "$ROUND" --data "$DATA" 2>&1 | tee "$DATA/console.txt"
 
       - name: Write the tables to the job summary
         if: always() && env.DATA != ''
