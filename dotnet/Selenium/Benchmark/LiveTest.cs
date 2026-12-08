@@ -74,6 +74,7 @@ public class LiveTest : DriverTest
         var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
         var finished = new ConcurrentQueue<(string Url, double? Started, double Finished)>();
         var errors = new ConcurrentQueue<Exception>();
+        var unfinished = new ConcurrentDictionary<int, (string Url, string Step)>();
         var called = 0;
         var done = 0;
         await using var file = TemporaryFile();
@@ -81,26 +82,40 @@ public class LiveTest : DriverTest
         if (intercept) await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent], new() { UrlPatterns = only is null ? null : [only] });
         await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
         {
-            if (only is not null && !e.IsBlocked) return;
-            Interlocked.Increment(ref called);
             double started = e.Timestamp.ToUnixTimeMilliseconds();
+            if (only is not null && !e.IsBlocked)
+            {
+                if (e.Request.Url == only) log.Enqueue((e.Request.Method, e.Request.Url, null, false, started));
+                return;
+            }
+            var key = Interlocked.Increment(ref called);
             log.Enqueue((e.Request.Method, e.Request.Url, null, e.IsBlocked, started));
             var start = Stopwatch.GetTimestamp();
             try
             {
-                var body = e.Request.BodySize > 0
-                    ? await bidi.Network.GetDataAsync(DataType.Request, e.Request.Request, new() { Collector = collector.Collector }) switch
-                    {
-                        StringBytesValue text => text.Value,
-                        Base64BytesValue bytes => Convert.ToBase64String(bytes.Value.Span),
-                        _ => null,
-                    }
-                    : null;
-                var headers = string.Join("\n", e.Request.Headers.Select(header => $"{header.Name}: {(header.Value is StringBytesValue text ? text.Value : "(binary)")}"));
-                lock (file) file.WriteLine($"{e.Request.Method} {e.Request.Url}\n{headers}\n\n{body}\n");
+                unfinished[key] = (e.Request.Url, "logging");
+                try
+                {
+                    var body = e.Request.BodySize > 0
+                        ? await bidi.Network.GetDataAsync(DataType.Request, e.Request.Request, new() { Collector = collector.Collector }) switch
+                        {
+                            StringBytesValue text => text.Value,
+                            Base64BytesValue bytes => Convert.ToBase64String(bytes.Value.Span),
+                            _ => null,
+                        }
+                        : null;
+                    var headers = string.Join("\n", e.Request.Headers.Select(header => $"{header.Name}: {(header.Value is StringBytesValue text ? text.Value : "(binary)")}"));
+                    lock (file) file.WriteLine($"{e.Request.Method} {e.Request.Url}\n{headers}\n\n{body}\n");
+                }
+                catch (Exception exception)
+                {
+                    errors.Enqueue(exception);
+                }
+                unfinished[key] = (e.Request.Url, "processing");
                 if (processing > TimeSpan.Zero) await Task.Delay(processing);
                 if (e.IsBlocked)
                 {
+                    unfinished[key] = (e.Request.Url, "continuing");
                     await bidi.Network.ContinueRequestAsync(e.Request.Request);
                     holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
                 }
@@ -112,22 +127,33 @@ public class LiveTest : DriverTest
             }
             finally
             {
+                unfinished.TryRemove(key, out _);
                 Interlocked.Increment(ref done);
             }
         });
 
-        await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        try
+        {
+            await context.NavigateAsync(site, new() { Wait = ReadinessState.Complete }, NavigationTimeout);
+        }
+        catch (Exception exception)
+        {
+            throw new InvalidOperationException($"navigation failed; {Unfinished(unfinished.Values)}", exception);
+        }
         var navigated = BenchmarkRow.Now();
         await context.Script.EvaluateAsync<string>("document.title", awaitPromise: false);
         var nextCommand = BenchmarkRow.Now();
         await WaitForHandlersAsync(() => Volatile.Read(ref called), () => Volatile.Read(ref done));
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        if (only is not null) Assert.IsTrue(holds.Any(), $"{only} was not intercepted");
+        if (only is not null) Assert.IsTrue(holds.Any(), $"{only} was not intercepted; in the page's list: {page!.Contains(only)}, events for it not blocked: {log.Count(entry => entry.Url == only && entry.Blocked == false)}");
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page!);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
         BenchmarkRow.Append(TestContext, site, page!, log, holds, last, handled: finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
+
+    private static string Unfinished(ICollection<(string Url, string Step)> handlers) =>
+        handlers.Count == 0 ? "no handler was unfinished" : $"{handlers.Count} handlers unfinished: " + string.Join("; ", handlers.GroupBy(handler => handler.Step).Select(step => $"{step.Count()} {step.Key}, such as {string.Join(", ", step.Take(5).Select(handler => handler.Url))}"));
 
     private static StreamWriter TemporaryFile() =>
         new(new FileStream(Path.GetTempFileName(), FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.DeleteOnClose));

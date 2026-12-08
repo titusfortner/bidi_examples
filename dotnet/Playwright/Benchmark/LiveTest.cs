@@ -90,17 +90,30 @@ public class LiveTest : BrowserTest
         var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
         var finished = new ConcurrentQueue<(string Url, double? Started, double Finished)>();
         var errors = new ConcurrentQueue<Exception>();
+        var unfinished = new ConcurrentDictionary<int, (string Url, string Step)>();
+        var called = 0;
         var done = 0;
         await using var file = TemporaryFile();
         await Page.RouteAsync(only is null ? new Regex(".*") : new Regex($"^{Regex.Escape(only)}$"), async route =>
         {
             var started = BenchmarkRow.Now();
+            var key = Interlocked.Increment(ref called);
             log.Enqueue((route.Request.Method, route.Request.Url, null, true, started));
             var start = Stopwatch.GetTimestamp();
             try
             {
-                Write(file, route.Request);
+                unfinished[key] = (route.Request.Url, "logging");
+                try
+                {
+                    Write(file, route.Request);
+                }
+                catch (Exception exception)
+                {
+                    errors.Enqueue(exception);
+                }
+                unfinished[key] = (route.Request.Url, "processing");
                 if (processing > TimeSpan.Zero) await Task.Delay(processing);
+                unfinished[key] = (route.Request.Url, "continuing");
                 await route.ContinueAsync();
                 holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
                 finished.Enqueue((route.Request.Url, started, BenchmarkRow.Now()));
@@ -111,18 +124,26 @@ public class LiveTest : BrowserTest
             }
             finally
             {
+                unfinished.TryRemove(key, out _);
                 Interlocked.Increment(ref done);
             }
         });
 
-        await Page.GotoAsync(site);
+        try
+        {
+            await Page.GotoAsync(site);
+        }
+        catch (Exception exception)
+        {
+            throw new InvalidOperationException($"navigation failed; {Unfinished(unfinished.Values)}", exception);
+        }
         var navigated = BenchmarkRow.Now();
         await Page.EvaluateAsync<string>("() => document.title");
         var nextCommand = BenchmarkRow.Now();
-        await WaitForHandlersAsync(() => log.Count, () => Volatile.Read(ref done));
+        await WaitForHandlersAsync(() => Volatile.Read(ref called), () => Volatile.Read(ref done));
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        if (only is not null) Assert.IsTrue(holds.Any(), $"{only} was not intercepted");
+        if (only is not null) Assert.IsTrue(holds.Any(), $"{only} was not intercepted; in the page's list: {page.Contains(only)}");
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
         BenchmarkRow.Append(TestContext, site, page, log, holds, last, handled: finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
@@ -133,6 +154,9 @@ public class LiveTest : BrowserTest
         var headers = string.Join("\n", request.Headers.Select(header => $"{header.Key}: {header.Value}"));
         lock (file) file.WriteLine($"{request.Method} {request.Url}\n{headers}\n\n{request.PostData}\n");
     }
+
+    private static string Unfinished(ICollection<(string Url, string Step)> handlers) =>
+        handlers.Count == 0 ? "no handler was unfinished" : $"{handlers.Count} handlers unfinished: " + string.Join("; ", handlers.GroupBy(handler => handler.Step).Select(step => $"{step.Count()} {step.Key}, such as {string.Join(", ", step.Take(5).Select(handler => handler.Url))}"));
 
     private static StreamWriter TemporaryFile() =>
         new(new FileStream(Path.GetTempFileName(), FileMode.Append, FileAccess.Write, FileShare.Read, 4096, FileOptions.DeleteOnClose));
