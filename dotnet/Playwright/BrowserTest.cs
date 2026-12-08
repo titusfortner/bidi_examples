@@ -30,7 +30,7 @@ public abstract class BrowserTest
         });
         Context = await Browser.NewContextAsync(new() { ViewportSize = new() { Width = 1280, Height = 720 } });
         // The news page's load event can take longer than the 30 s default, and a timed-out load writes no row.
-        Context.SetDefaultNavigationTimeout(120_000);
+        Context.SetDefaultNavigationTimeout(300_000);
         Page = await Context.NewPageAsync();
     }
 

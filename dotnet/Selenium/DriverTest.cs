@@ -75,7 +75,7 @@ public abstract class DriverTest
     private CancellationTokenSource? navigation;
 
     // The news page's load event can take longer than the 30 s BiDi command default, and a timed-out load writes no row.
-    protected CancellationToken NavigationTimeout => (navigation ??= new CancellationTokenSource(TimeSpan.FromMinutes(2))).Token;
+    protected CancellationToken NavigationTimeout => (navigation ??= new CancellationTokenSource(TimeSpan.FromMinutes(5))).Token;
 
     [TestCleanup]
     public void QuitDriver()
