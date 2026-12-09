@@ -3,7 +3,8 @@
 //                              [--grid <url> | --latency [<ms>[,<ms>...]]] [--run <name>] [--first-round <n>]
 // --browser firefox runs Selenium and Dramaturge on the Firefox and geckodriver that BENCHMARK_FIREFOX and BENCHMARK_GECKODRIVER name,
 // and Playwright on its own patched Firefox, which it cannot drive through a grid.
-// --latency starts a Selenium Grid (the jar SELENIUM_SERVER_JAR names) behind Toxiproxy and runs every round at each round-trip latency.
+// --latency starts a Selenium Grid (the jar SELENIUM_SERVER_JAR names) and Playwright's own server behind Toxiproxy, runs every round
+// at each round-trip latency, and adds Playwright-server: Playwright connected to its server instead of the grid.
 // --run and --first-round let rounds run on separate machines join one run, each round still compared within its machine.
 //   dotnet run benchmark.cs -- <data dir>      prints every run in that directory and below, one line per run
 //   dotnet run benchmark.cs -- --serve         serves only the control page, for running a test by hand
@@ -20,7 +21,7 @@ using System.Xml.Linq;
 
 const string Header = "run\tload\ttime\tlibrary\tlibrary_version\tbrowser\tbrowser_version\ttest\tsite\tdom_content_loaded_ms\tload_ms\tpage_requests\trequests_seen\trequests_held\thold_ms\tpage_requests_total\trequests_seen_total\tfinish_ms\tviewport\tgrid\tlatency_ms\tlaunch\tbrowser_binary\tround\tposition\tnavigated_ms\tnext_command_ms\thandler_errors\toutcome\tuser_context";
 const string ErrorsHeader = "run\tload\tlibrary\ttest\tsite\terror";
-string[] keys = ["Selenium", "Selenium-uc", "Playwright", "Dramaturge", "Dramaturge-cd"];
+string[] keys = ["Selenium", "Selenium-uc", "Playwright", "Playwright-server", "Dramaturge", "Dramaturge-cd"];
 
 var rounds = 5;
 var firstRound = 1;
@@ -219,7 +220,7 @@ var invocations = new JsonArray();
 var roundChecks = new JsonArray();
 try
 {
-    string? toxics = null;
+    var toxics = new List<string>();
     var environment = new Dictionary<string, string>
     {
         ["BENCHMARK"] = file,
@@ -243,7 +244,7 @@ try
     {
         var (toxiproxyPort, proxyPort, gridPort) = (FreePort(), FreePort(), FreePort());
         grid = $"http://127.0.0.1:{proxyPort}";
-        toxics = $"http://127.0.0.1:{toxiproxyPort}/proxies/grid/toxics";
+        toxics.Add($"http://127.0.0.1:{toxiproxyPort}/proxies/grid/toxics");
         var log = new StreamWriter(Beside(".servers.log")) { AutoFlush = true };
         // Enough slots that sessions the grid fails to delete (it leaks Playwright's until their 300 s timeout) cannot block a load.
         File.WriteAllText(Beside(".grid.toml"), $"""
@@ -273,6 +274,29 @@ try
         meta["grid"] = new JsonObject { ["version"] = (string?)node["version"], ["slots"] = node["slots"]!.AsArray().Count, ["config"] = File.ReadAllText(Beside(".grid.toml")) };
         meta["toxiproxy"] = Command("toxiproxy-server", "--version").Trim();
         Console.WriteLine($"Selenium Grid {node["version"]} with {node["slots"]!.AsArray().Count} slots on port {gridPort} behind Toxiproxy on port {proxyPort}");
+
+        // Playwright's own remote server, beside the browser like the grid, so it matches routes and continues the rest without crossing the latency.
+        if (only is null || only.Contains("Playwright-server"))
+        {
+            var (serverPort, serverProxyPort) = (FreePort(), FreePort());
+            var driverDirectory = Path.Combine(binaries, "Playwright", ".playwright");
+            var nodeBinary = Directory.GetFiles(Path.Combine(driverDirectory, "node"), OperatingSystem.IsWindows() ? "node.exe" : "node", SearchOption.AllDirectories).Single();
+            var serverProcess = Serve(nodeBinary, $"\"{Path.Combine(driverDirectory, "package", "cli.js")}\" run-server --host 127.0.0.1 --port {serverPort} --unsafe", log);
+            if (!(await http.PostAsync($"http://127.0.0.1:{toxiproxyPort}/proxies", Json(new JsonObject { ["name"] = "playwright", ["listen"] = $"127.0.0.1:{serverProxyPort}", ["upstream"] = $"127.0.0.1:{serverPort}" }))).IsSuccessStatusCode ||
+                !await Listens(serverPort))
+            {
+                Console.Error.WriteLine($"Playwright's server did not start: see {Beside(".servers.log")}");
+                return 1;
+            }
+            toxics.Add($"http://127.0.0.1:{toxiproxyPort}/proxies/playwright/toxics");
+            runners.Add(("Playwright-server", "Playwright", "server", new()
+            {
+                ["BENCHMARK_PLAYWRIGHT_SERVER"] = $"ws://127.0.0.1:{serverProxyPort}/",
+                ["BENCHMARK_PLAYWRIGHT_SERVER_PID"] = serverProcess.Id.ToString(CultureInfo.InvariantCulture),
+            }));
+            meta["playwright_server"] = new JsonObject { ["port"] = serverPort, ["proxy_port"] = serverProxyPort };
+            Console.WriteLine($"Playwright's server on port {serverPort} behind Toxiproxy on port {serverProxyPort}");
+        }
     }
     else if (grid is not null)
     {
@@ -298,11 +322,14 @@ try
             if (latencies.Length > 0)
             {
                 var ms = latencies[latencyIndex];
-                foreach (var stream in new[] { "upstream", "downstream" }) await http.DeleteAsync($"{toxics}/{stream}");
-                // Half the round trip each way, as a real distance would add it.
-                foreach (var (stream, half) in new[] { ("upstream", ms / 2), ("downstream", ms - ms / 2) }.Where(toxic => toxic.Item2 > 0))
+                foreach (var proxy in toxics)
                 {
-                    (await http.PostAsync(toxics, Json(new JsonObject { ["name"] = stream, ["type"] = "latency", ["stream"] = stream, ["attributes"] = new JsonObject { ["latency"] = half } }))).EnsureSuccessStatusCode();
+                    foreach (var stream in new[] { "upstream", "downstream" }) await http.DeleteAsync($"{proxy}/{stream}");
+                    // Half the round trip each way, as a real distance would add it.
+                    foreach (var (stream, half) in new[] { ("upstream", ms / 2), ("downstream", ms - ms / 2) }.Where(toxic => toxic.Item2 > 0))
+                    {
+                        (await http.PostAsync(proxy, Json(new JsonObject { ["name"] = stream, ["type"] = "latency", ["stream"] = stream, ["attributes"] = new JsonObject { ["latency"] = half } }))).EnsureSuccessStatusCode();
+                    }
                 }
                 environment["BENCHMARK_LATENCY_MS"] = ms.ToString(CultureInfo.InvariantCulture);
                 at = $"{ms,3} ms ";
@@ -733,6 +760,23 @@ Process Serve(string command, string arguments, StreamWriter log)
     return server;
 }
 
+static async Task<bool> Listens(int port)
+{
+    for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(60); await Task.Delay(250))
+    {
+        try
+        {
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port);
+            return true;
+        }
+        catch (SocketException)
+        {
+        }
+    }
+    return false;
+}
+
 async Task<bool> Answers(string url, string containing)
 {
     for (var clock = Stopwatch.StartNew(); clock.Elapsed < TimeSpan.FromSeconds(60); await Task.Delay(250))
@@ -792,6 +836,7 @@ static IEnumerable<Row> ReadRows(string path) => ReadTsv(path).Select(field =>
     var key = (field("library"), field("launch"), field("user_context")) switch
     {
         ("Dramaturge", "chromedriver", _) => "Dramaturge-cd",
+        ("Playwright", "server", _) => "Playwright-server",
         ("Selenium", _, "new") => "Selenium-uc",
         var (library, _, _) => library,
     };
@@ -1026,7 +1071,7 @@ void PrintRequestDifferences(List<Request> requests, List<Row> rows)
         var loadCounts = libraries.Select(library => $"{library} {loads.Count(load => Key(load.First()) == library)}");
         Console.WriteLine($"{group.Key.Test} on {group.Key.Site}: requests started before the load event, URLs not in both the handler's list and the page's");
         Console.WriteLine($"loads with the URL in the handler's list only (h), the page's only (p), seen but not blocked (u); loads: {string.Join(", ", loadCounts)}");
-        Console.WriteLine(string.Concat(libraries.Select(library => (library switch { "Dramaturge-cd" => "DrCd", "Selenium-uc" => "SeUc", _ => library[..3] }).PadRight(8))) + "url");
+        Console.WriteLine(string.Concat(libraries.Select(library => (library switch { "Dramaturge-cd" => "DrCd", "Selenium-uc" => "SeUc", "Playwright-server" => "PwSv", _ => library[..3] }).PadRight(8))) + "url");
         if (counts.Count == 0) Console.WriteLine("none");
         foreach (var (url, byLibrary) in counts.OrderBy(entry => entry.Key))
         {

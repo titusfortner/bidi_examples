@@ -19,7 +19,7 @@ on:
         type: string
         default: "5"
       browser:
-        description: "Browser; on firefox Playwright runs its own patched Firefox and only without the grid"
+        description: "Browser; on firefox Playwright runs its own patched Firefox, which it cannot drive through the grid, only through its own server"
         type: choice
         options:
           - chrome
@@ -200,9 +200,9 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "$tools/bin" >> "$GITHUB_PATH"
 
-      # Playwright drives its own patched Firefox, not the pinned one, and only runs on Firefox without the grid.
+      # Playwright drives its own patched Firefox, not the pinned one: without the grid, or through its own server.
       - name: Install Playwright's Firefox
-        if: inputs.browser == 'firefox' && needs.plan.outputs.latencies == ''
+        if: inputs.browser == 'firefox'
         working-directory: dotnet
         run: |
           dotnet build Playwright

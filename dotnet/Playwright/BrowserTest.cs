@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Playwright;
 
@@ -21,13 +22,25 @@ public abstract class BrowserTest
         BenchmarkRow.Position++;
         playwright = await Microsoft.Playwright.Playwright.CreateAsync();
         var browserType = Environment.GetEnvironmentVariable("BROWSER") ?? "chromium";
-        Browser = await playwright[browserType].LaunchAsync(new()
+        var headless = Environment.GetEnvironmentVariable("HEADED") is null;
+        var firefoxUserPrefs = new Dictionary<string, object> { ["devtools.jsonview.enabled"] = false };
+        if (Environment.GetEnvironmentVariable("BENCHMARK_PLAYWRIGHT_SERVER") is { } server)
         {
-            Headless = Environment.GetEnvironmentVariable("HEADED") is null,
-            FirefoxUserPrefs = new Dictionary<string, object> { ["devtools.jsonview.enabled"] = false },
-            // The benchmark runner pins one Chrome for Testing build for all three libraries; on a grid the grid starts it.
-            ExecutablePath = browserType == "chromium" && Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is null ? Environment.GetEnvironmentVariable("BENCHMARK_CHROME") : null,
-        });
+            // Playwright's server launches the browser beside itself; it takes executablePath and firefoxUserPrefs only when started with --unsafe.
+            var launchOptions = new JsonObject { ["headless"] = headless, ["firefoxUserPrefs"] = JsonSerializer.SerializeToNode(firefoxUserPrefs) };
+            if (browserType == "chromium") launchOptions["executablePath"] = Environment.GetEnvironmentVariable("BENCHMARK_CHROME");
+            Browser = await playwright[browserType].ConnectAsync(server, new() { Headers = new Dictionary<string, string> { ["x-playwright-launch-options"] = launchOptions.ToJsonString() } });
+        }
+        else
+        {
+            Browser = await playwright[browserType].LaunchAsync(new()
+            {
+                Headless = headless,
+                FirefoxUserPrefs = firefoxUserPrefs,
+                // The benchmark runner pins one Chrome for Testing build for all three libraries; on a grid the grid starts it.
+                ExecutablePath = browserType == "chromium" && Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is null ? Environment.GetEnvironmentVariable("BENCHMARK_CHROME") : null,
+            });
+        }
         Context = await Browser.NewContextAsync(new() { ViewportSize = new() { Width = 1280, Height = 720 } });
         // The news page's load event can take longer than the 30 s default, and a timed-out load writes no row.
         Context.SetDefaultNavigationTimeout(600_000);
@@ -102,7 +115,8 @@ public static class BenchmarkRow
     // The number of browsers this process has started, the warm-up load's being the first.
     public static int Position { get; set; }
 
-    public static string Launch => Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is null ? "pipe" : "grid";
+    public static string Launch =>
+        Environment.GetEnvironmentVariable("BENCHMARK_PLAYWRIGHT_SERVER") is not null ? "server" : Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is null ? "pipe" : "grid";
 
     public static string UserContext => "new";
 
@@ -146,7 +160,7 @@ public static class BenchmarkRow
             handler.Count.ToString(CultureInfo.InvariantCulture),
             Since(finished),
             (string?)page["viewport"] ?? "",
-            Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL") is { } grid ? new Uri(grid).Authority : "",
+            (Environment.GetEnvironmentVariable("BENCHMARK_PLAYWRIGHT_SERVER") ?? Environment.GetEnvironmentVariable("SELENIUM_REMOTE_URL")) is { } grid ? new Uri(grid).Authority : "",
             Environment.GetEnvironmentVariable("BENCHMARK_LATENCY_MS") ?? "",
             Launch,
             Environment.GetEnvironmentVariable("BENCHMARK_CHROME") ?? "",
@@ -210,7 +224,7 @@ public static class BenchmarkRow
     public static void RecordLaunch(TimeSpan warmUp, Exception? error, string? page = null)
     {
         if (Environment.GetEnvironmentVariable("BENCHMARK_LAUNCHES") is not { } path) return;
-        var root = int.TryParse(Environment.GetEnvironmentVariable("BENCHMARK_GRID_PID"), out var gridPid) ? gridPid : Environment.ProcessId;
+        var root = int.TryParse(Environment.GetEnvironmentVariable("BENCHMARK_PLAYWRIGHT_SERVER_PID") ?? Environment.GetEnvironmentVariable("BENCHMARK_GRID_PID"), out var serverPid) ? serverPid : Environment.ProcessId;
         var record = new JsonObject
         {
             ["run"] = Environment.GetEnvironmentVariable("BENCHMARK_RUN") ?? "manual",
