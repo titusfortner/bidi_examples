@@ -38,31 +38,31 @@ public class LiveTest : DriverTest
     private static readonly Dictionary<string, string> Targets = new()
     {
         ["https://en.wikipedia.org/wiki/Moon"] = "https://en.wikipedia.org/static/images/icons/enwiki-25.svg",
-        ["https://www.foxnews.com/"] = "https://prod-hp.foxnews.com/published/engagement/data.json",
+        ["https://www.nbcnews.com/"] = "https://www.nbcnews.com/bentoapi/broadcastSchedules",
         ["https://github.com/SeleniumHQ/selenium"] = "https://github.com/SeleniumHQ/selenium/actions/workflows/ci.yml/badge.svg?event=push",
     };
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
-    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
     public Task Observe(string site) => LogRequestsAsync(site, intercept: false, processing: TimeSpan.Zero);
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
-    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
     public Task Intercept(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.Zero);
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
-    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
     public Task Process(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
-    [DataRow("https://www.foxnews.com/")]
+    [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
     public Task Single(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(20), only: Targets[site]);
 
