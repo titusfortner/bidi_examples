@@ -7,9 +7,8 @@ using WebDriverBiDi.Session;
 
 namespace DramaturgeExamples.Benchmark;
 
-// Request-phase handlers on live sites: Observe and Intercept log each request with its body, InterceptWithoutBodies logs
-// only headers, Process adds 20 ms of awaited work to Intercept, and MockImages answers every request to NBC News's image
-// host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
+// Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of awaited
+// work to Intercept, and MockImages answers every request to NBC News's image host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
 // Observe and the request bodies use the group's WebDriverBiDi driver: Page has no request event and Route has no body.
 [TestClass]
 [BenchmarkOnly]
@@ -92,18 +91,15 @@ public class LiveTest : NewBrowserPageTest
     public Task Intercept(string site) => InterceptAsync(site, TimeSpan.Zero);
 
     [TestMethod]
-    [DataRow("https://www.nbcnews.com/")]
-    public Task InterceptWithoutBodies(string site) => InterceptAsync(site, TimeSpan.Zero, readBodies: false);
-
-    [TestMethod]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
     public Task Process(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
     [DataRow("https://www.nbcnews.com/")]
-    public Task MockImages(string site) => InterceptAsync(site, TimeSpan.Zero, readBodies: false, mockHosts: ImageHosts);
+    public Task MockImages(string site) => InterceptAsync(site, TimeSpan.Zero, mockHosts: ImageHosts);
 
-    private async Task InterceptAsync(string site, TimeSpan processing, bool readBodies = true, string[]? mockHosts = null)
+    private async Task InterceptAsync(string site, TimeSpan processing, string[]? mockHosts = null)
     {
         ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)> log = new();
         ConcurrentQueue<(double Started, TimeSpan Hold)> holds = new();
@@ -113,7 +109,7 @@ public class LiveTest : NewBrowserPageTest
         int called = 0;
         int done = 0;
         await using StreamWriter file = TemporaryFile();
-        string? collector = readBodies ? await AddCollectorAsync() : null;
+        string collector = await AddCollectorAsync();
         async Task Handle(Route route)
         {
             double started = route.Request.Timings.TimeOrigin;
@@ -180,9 +176,9 @@ public class LiveTest : NewBrowserPageTest
     private async Task<string> AddCollectorAsync() =>
         (await Browser.Group.Driver.Network.AddDataCollectorAsync(new AddDataCollectorCommandParameters(10_000_000, DataType.Request))).CollectorId;
 
-    private async Task WriteAsync(StreamWriter file, RequestData request, string? collector)
+    private async Task WriteAsync(StreamWriter file, RequestData request, string collector)
     {
-        string? body = collector is not null && request.BodySize > 0
+        string? body = request.BodySize > 0
             ? (await Browser.Group.Driver.Network.GetDataAsync(new GetDataCommandParameters(request.RequestId, DataType.Request) { CollectorId = collector })).Bytes.Value
             : null;
         string headers = string.Join("\n", request.Headers.Select(header => $"{header.Name}: {header.Value.Value}"));

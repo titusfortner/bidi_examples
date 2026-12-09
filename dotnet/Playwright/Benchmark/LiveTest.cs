@@ -5,9 +5,8 @@ using Microsoft.Playwright;
 
 namespace Playwright.Benchmark;
 
-// Request-phase handlers on live sites: Observe and Intercept log each request with its body, InterceptWithoutBodies logs
-// only headers, Process adds 20 ms of awaited work to Intercept, and MockImages answers every request to NBC News's image
-// host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
+// Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of awaited
+// work to Intercept, and MockImages answers every request to NBC News's image host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
 [TestClass]
 [BenchmarkOnly]
 public class LiveTest : BrowserTest
@@ -47,7 +46,7 @@ public class LiveTest : BrowserTest
         {
             var started = BenchmarkRow.Now();
             log.Enqueue((request.Method, request.Url, null, null, started));
-            Write(file, request, readBodies: true);
+            Write(file, request);
             finished.Enqueue((request.Url, started, BenchmarkRow.Now()));
         };
 
@@ -68,18 +67,15 @@ public class LiveTest : BrowserTest
     public Task Intercept(string site) => InterceptAsync(site, TimeSpan.Zero);
 
     [TestMethod]
-    [DataRow("https://www.nbcnews.com/")]
-    public Task InterceptWithoutBodies(string site) => InterceptAsync(site, TimeSpan.Zero, readBodies: false);
-
-    [TestMethod]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
     public Task Process(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
     [DataRow("https://www.nbcnews.com/")]
-    public Task MockImages(string site) => InterceptAsync(site, TimeSpan.Zero, readBodies: false, mockHosts: ImageHosts);
+    public Task MockImages(string site) => InterceptAsync(site, TimeSpan.Zero, mockHosts: ImageHosts);
 
-    private async Task InterceptAsync(string site, TimeSpan processing, bool readBodies = true, string[]? mockHosts = null)
+    private async Task InterceptAsync(string site, TimeSpan processing, string[]? mockHosts = null)
     {
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
         var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
@@ -100,7 +96,7 @@ public class LiveTest : BrowserTest
                 unfinished[key] = (route.Request.Url, "logging");
                 try
                 {
-                    Write(file, route.Request, readBodies);
+                    Write(file, route.Request);
                 }
                 catch (Exception exception)
                 {
@@ -151,10 +147,10 @@ public class LiveTest : BrowserTest
         BenchmarkRow.Append(TestContext, site, page, log, holds, last, handled: finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
-    private static void Write(StreamWriter file, IRequest request, bool readBodies)
+    private static void Write(StreamWriter file, IRequest request)
     {
         var headers = string.Join("\n", request.Headers.Select(header => $"{header.Key}: {header.Value}"));
-        lock (file) file.WriteLine($"{request.Method} {request.Url}\n{headers}\n\n{(readBodies ? request.PostData : null)}\n");
+        lock (file) file.WriteLine($"{request.Method} {request.Url}\n{headers}\n\n{request.PostData}\n");
     }
 
     private static string Unfinished(ICollection<(string Url, string Step)> handlers) =>

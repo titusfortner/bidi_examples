@@ -6,9 +6,8 @@ using OpenQA.Selenium.BiDi.Network;
 
 namespace Selenium.Benchmark;
 
-// Request-phase handlers on live sites: Observe and Intercept log each request with its body, InterceptWithoutBodies logs
-// only headers, Process adds 20 ms of awaited work to Intercept, and MockImages answers every request to NBC News's image
-// host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
+// Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of awaited
+// work to Intercept, and MockImages answers every request to NBC News's image host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
 // Classic navigation and scripts hang in Chrome while a request is intercepted (SeleniumHQ/selenium#17373),
 // so every test here navigates and reads the page through the BiDi browsing context.
 [TestClass]
@@ -50,18 +49,15 @@ public class LiveTest : DriverTest
     public Task Intercept(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.Zero);
 
     [TestMethod]
-    [DataRow("https://www.nbcnews.com/")]
-    public Task InterceptWithoutBodies(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.Zero, readBodies: false);
-
-    [TestMethod]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
     public Task Process(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
     [DataRow("https://www.nbcnews.com/")]
-    public Task MockImages(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.Zero, readBodies: false, mockHosts: ImageHosts);
+    public Task MockImages(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.Zero, mockHosts: ImageHosts);
 
-    private async Task LogRequestsAsync(string site, bool intercept, TimeSpan processing, bool readBodies = true, string[]? mockHosts = null)
+    private async Task LogRequestsAsync(string site, bool intercept, TimeSpan processing, string[]? mockHosts = null)
     {
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
@@ -73,7 +69,7 @@ public class LiveTest : DriverTest
         var called = 0;
         var done = 0;
         await using var file = TemporaryFile();
-        var collector = readBodies ? await bidi.Network.AddDataCollectorAsync([DataType.Request], 10_000_000) : null;
+        var collector = await bidi.Network.AddDataCollectorAsync([DataType.Request], 10_000_000);
         if (intercept) await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent], new() { UrlPatterns = mockHosts is null ? null : [.. mockHosts.Select(host => new PatternUrlPattern { Hostname = host })] });
         await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
         {
@@ -87,7 +83,7 @@ public class LiveTest : DriverTest
                 unfinished[key] = (e.Request.Url, "logging");
                 try
                 {
-                    var body = collector is not null && e.Request.BodySize > 0
+                    var body = e.Request.BodySize > 0
                         ? await bidi.Network.GetDataAsync(DataType.Request, e.Request.Request, new() { Collector = collector.Collector }) switch
                         {
                             StringBytesValue text => text.Value,
