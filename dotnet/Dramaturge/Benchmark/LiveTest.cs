@@ -8,8 +8,8 @@ using WebDriverBiDi.Session;
 namespace DramaturgeExamples.Benchmark;
 
 // Request-phase handlers on live sites: Observe and Intercept log each request with its body, InterceptWithoutBodies logs
-// only headers, Process adds 20 ms of awaited work to Intercept, and MockImages answers every request to the site's image
-// hosts, filtered by hostname, with one small image. Compare with LogTest.Baseline.
+// only headers, Process adds 20 ms of awaited work to Intercept, and MockImages answers every request to NBC News's image
+// host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
 // Observe and the request bodies use the group's WebDriverBiDi driver: Page has no request event and Route has no body.
 [TestClass]
 [BenchmarkOnly]
@@ -35,18 +35,11 @@ public class LiveTest : NewBrowserPageTest
         }
         """;
 
-    private static readonly Dictionary<string, string[]> ImageHosts = new()
-    {
-        ["https://en.wikipedia.org/wiki/Moon"] = ["upload.wikimedia.org", "thumb.wikimedia.org"],
-        ["https://www.nbcnews.com/"] = ["media-cldnry.s-nbcnews.com"],
-        ["https://github.com/SeleniumHQ/selenium"] = ["avatars.githubusercontent.com", "camo.githubusercontent.com"],
-    };
+    private static readonly string[] ImageHosts = ["media-cldnry.s-nbcnews.com"];
 
     private static readonly byte[] Image = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "logo.svg"));
 
     [TestMethod]
-    [DataRow("https://en.wikipedia.org/wiki/Moon")]
-    [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
     public async Task Observe(string site)
     {
@@ -94,28 +87,21 @@ public class LiveTest : NewBrowserPageTest
     }
 
     [TestMethod]
-    [DataRow("https://en.wikipedia.org/wiki/Moon")]
-    [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
     public Task Intercept(string site) => InterceptAsync(site, TimeSpan.Zero);
 
     [TestMethod]
-    [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.nbcnews.com/")]
-    [DataRow("https://github.com/SeleniumHQ/selenium")]
     public Task InterceptWithoutBodies(string site) => InterceptAsync(site, TimeSpan.Zero, readBodies: false);
 
     [TestMethod]
-    [DataRow("https://en.wikipedia.org/wiki/Moon")]
-    [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
     public Task Process(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
-    [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.nbcnews.com/")]
-    [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public Task MockImages(string site) => InterceptAsync(site, TimeSpan.Zero, readBodies: false, mockHosts: ImageHosts[site]);
+    public Task MockImages(string site) => InterceptAsync(site, TimeSpan.Zero, readBodies: false, mockHosts: ImageHosts);
 
     private async Task InterceptAsync(string site, TimeSpan processing, bool readBodies = true, string[]? mockHosts = null)
     {
