@@ -37,6 +37,7 @@ public class LiveTest : BrowserTest
 
     [TestMethod]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
     public async Task Observe(string site)
     {
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();

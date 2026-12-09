@@ -8,7 +8,7 @@ using WebDriverBiDi.Session;
 namespace DramaturgeExamples.Benchmark;
 
 // Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of awaited
-// work to Intercept, and MockImages answers every request to NBC News's image host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
+// work to Intercept, ObserveWithoutBodies, ObserveWithoutCollector and CollectOnly take Observe apart, and MockImages answers every request to NBC News's image host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
 // Observe and the request bodies use the group's WebDriverBiDi driver: Page has no request event and Route has no body.
 [TestClass]
 [BenchmarkOnly]
@@ -40,7 +40,25 @@ public class LiveTest : NewBrowserPageTest
 
     [TestMethod]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public async Task Observe(string site)
+    [DataRow("https://www.nbcnews.com/")]
+    public Task Observe(string site) => ObserveAsync(site);
+
+    [TestMethod]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
+    public Task ObserveWithoutBodies(string site) => ObserveAsync(site, readBodies: false);
+
+    [TestMethod]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
+    public Task ObserveWithoutCollector(string site) => ObserveAsync(site, collect: false, readBodies: false);
+
+    [TestMethod]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
+    public Task CollectOnly(string site) => ObserveAsync(site, subscribe: false);
+
+    private async Task ObserveAsync(string site, bool subscribe = true, bool collect = true, bool readBodies = true)
     {
         BiDiDriver driver = Browser.Group.Driver;
         ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)> log = new();
@@ -49,7 +67,7 @@ public class LiveTest : NewBrowserPageTest
         int called = 0;
         int done = 0;
         await using StreamWriter file = TemporaryFile();
-        string collector = await AddCollectorAsync();
+        string? collector = collect ? await AddCollectorAsync() : null;
         EventObserver<BeforeRequestSentEventArgs> observer = driver.Network.OnBeforeRequestSent.AddObserver(async e =>
         {
             if (e.BrowsingContextId != Page.Id) return;
@@ -58,7 +76,7 @@ public class LiveTest : NewBrowserPageTest
             log.Enqueue((e.Request.Method, e.Request.Url, null, null, started));
             try
             {
-                await WriteAsync(file, e.Request, collector);
+                await WriteAsync(file, e.Request, readBodies ? collector : null);
                 finished.Enqueue((e.Request.Url, started, BenchmarkRow.Now()));
             }
             catch (Exception exception)
@@ -70,7 +88,7 @@ public class LiveTest : NewBrowserPageTest
                 Interlocked.Increment(ref done);
             }
         }, ObservableEventHandlerOptions.RunHandlerAsynchronously);
-        await driver.Session.SubscribeAsync(new SubscribeCommandParameters("network.beforeRequestSent", [Page.Id], null));
+        if (subscribe) await driver.Session.SubscribeAsync(new SubscribeCommandParameters("network.beforeRequestSent", [Page.Id], null));
 
         await Page.NavigateAsync(site);
         double navigated = BenchmarkRow.Now();
@@ -176,9 +194,9 @@ public class LiveTest : NewBrowserPageTest
     private async Task<string> AddCollectorAsync() =>
         (await Browser.Group.Driver.Network.AddDataCollectorAsync(new AddDataCollectorCommandParameters(10_000_000, DataType.Request))).CollectorId;
 
-    private async Task WriteAsync(StreamWriter file, RequestData request, string collector)
+    private async Task WriteAsync(StreamWriter file, RequestData request, string? collector)
     {
-        string? body = request.BodySize > 0
+        string? body = collector is not null && request.BodySize > 0
             ? (await Browser.Group.Driver.Network.GetDataAsync(new GetDataCommandParameters(request.RequestId, DataType.Request) { CollectorId = collector })).Bytes.Value
             : null;
         string headers = string.Join("\n", request.Headers.Select(header => $"{header.Name}: {header.Value.Value}"));

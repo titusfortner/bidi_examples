@@ -7,7 +7,7 @@ using OpenQA.Selenium.BiDi.Network;
 namespace Selenium.Benchmark;
 
 // Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of awaited
-// work to Intercept, and MockImages answers every request to NBC News's image host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
+// work to Intercept, ObserveWithoutBodies, ObserveWithoutCollector and CollectOnly take Observe apart, and MockImages answers every request to NBC News's image host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
 // Classic navigation and scripts hang in Chrome while a request is intercepted (SeleniumHQ/selenium#17373),
 // so every test here navigates and reads the page through the BiDi browsing context.
 [TestClass]
@@ -41,7 +41,23 @@ public class LiveTest : DriverTest
 
     [TestMethod]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
     public Task Observe(string site) => LogRequestsAsync(site, intercept: false, processing: TimeSpan.Zero);
+
+    [TestMethod]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
+    public Task ObserveWithoutBodies(string site) => LogRequestsAsync(site, intercept: false, processing: TimeSpan.Zero, readBodies: false);
+
+    [TestMethod]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
+    public Task ObserveWithoutCollector(string site) => LogRequestsAsync(site, intercept: false, processing: TimeSpan.Zero, collect: false, readBodies: false);
+
+    [TestMethod]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
+    public Task CollectOnly(string site) => LogRequestsAsync(site, intercept: false, processing: TimeSpan.Zero, subscribe: false);
 
     [TestMethod]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
@@ -57,7 +73,7 @@ public class LiveTest : DriverTest
     [DataRow("https://www.nbcnews.com/")]
     public Task MockImages(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.Zero, mockHosts: ImageHosts);
 
-    private async Task LogRequestsAsync(string site, bool intercept, TimeSpan processing, string[]? mockHosts = null)
+    private async Task LogRequestsAsync(string site, bool intercept, TimeSpan processing, string[]? mockHosts = null, bool subscribe = true, bool collect = true, bool readBodies = true)
     {
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
@@ -69,9 +85,9 @@ public class LiveTest : DriverTest
         var called = 0;
         var done = 0;
         await using var file = TemporaryFile();
-        var collector = await bidi.Network.AddDataCollectorAsync([DataType.Request], 10_000_000);
+        var collector = collect ? await bidi.Network.AddDataCollectorAsync([DataType.Request], 10_000_000) : null;
         if (intercept) await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent], new() { UrlPatterns = mockHosts is null ? null : [.. mockHosts.Select(host => new PatternUrlPattern { Hostname = host })] });
-        await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
+        await using var handler = !subscribe ? null : await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
         {
             double started = e.Timestamp.ToUnixTimeMilliseconds();
             if (mockHosts is not null && !e.IsBlocked) return;
@@ -83,8 +99,8 @@ public class LiveTest : DriverTest
                 unfinished[key] = (e.Request.Url, "logging");
                 try
                 {
-                    var body = e.Request.BodySize > 0
-                        ? await bidi.Network.GetDataAsync(DataType.Request, e.Request.Request, new() { Collector = collector.Collector }) switch
+                    var body = readBodies && e.Request.BodySize > 0
+                        ? await bidi.Network.GetDataAsync(DataType.Request, e.Request.Request, new() { Collector = collector!.Collector }) switch
                         {
                             StringBytesValue text => text.Value,
                             Base64BytesValue bytes => Convert.ToBase64String(bytes.Value.Span),
