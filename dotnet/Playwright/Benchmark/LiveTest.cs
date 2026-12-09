@@ -5,8 +5,9 @@ using Microsoft.Playwright;
 
 namespace Playwright.Benchmark;
 
-// Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of
-// awaited work to Intercept, and Single does what Process does for only one request the page makes while loading, filtered by URL. Compare with LogTest.Baseline.
+// Request-phase handlers on live sites: Observe and Intercept log each request with its body, InterceptWithoutBodies logs
+// only headers, Process adds 20 ms of awaited work to Intercept, and MockImages answers every request to the site's image
+// hosts, filtered by hostname, with one small image. Compare with LogTest.Baseline.
 [TestClass]
 [BenchmarkOnly]
 public class LiveTest : BrowserTest
@@ -31,12 +32,14 @@ public class LiveTest : BrowserTest
         }
         """;
 
-    private static readonly Dictionary<string, string> Targets = new()
+    private static readonly Dictionary<string, string[]> ImageHosts = new()
     {
-        ["https://en.wikipedia.org/wiki/Moon"] = "https://en.wikipedia.org/static/images/icons/enwiki-25.svg",
-        ["https://www.nbcnews.com/"] = "https://www.nbcnews.com/bentoapi/broadcastSchedules",
-        ["https://github.com/SeleniumHQ/selenium"] = "https://github.com/SeleniumHQ/selenium/actions/workflows/ci.yml/badge.svg?event=push",
+        ["https://en.wikipedia.org/wiki/Moon"] = ["upload.wikimedia.org", "thumb.wikimedia.org"],
+        ["https://www.nbcnews.com/"] = ["media-cldnry.s-nbcnews.com"],
+        ["https://github.com/SeleniumHQ/selenium"] = ["avatars.githubusercontent.com", "camo.githubusercontent.com"],
     };
+
+    private static readonly byte[] Image = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cases", "fixtures", "logo.svg"));
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
@@ -51,7 +54,7 @@ public class LiveTest : BrowserTest
         {
             var started = BenchmarkRow.Now();
             log.Enqueue((request.Method, request.Url, null, null, started));
-            Write(file, request);
+            Write(file, request, readBodies: true);
             finished.Enqueue((request.Url, started, BenchmarkRow.Now()));
         };
 
@@ -76,15 +79,21 @@ public class LiveTest : BrowserTest
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    public Task InterceptWithoutBodies(string site) => InterceptAsync(site, TimeSpan.Zero, readBodies: false);
+
+    [TestMethod]
+    [DataRow("https://en.wikipedia.org/wiki/Moon")]
+    [DataRow("https://www.nbcnews.com/")]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
     public Task Process(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public Task Single(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20), Targets[site]);
+    public Task MockImages(string site) => InterceptAsync(site, TimeSpan.Zero, readBodies: false, mockHosts: ImageHosts[site]);
 
-    private async Task InterceptAsync(string site, TimeSpan processing, string? only = null)
+    private async Task InterceptAsync(string site, TimeSpan processing, bool readBodies = true, string[]? mockHosts = null)
     {
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
         var holds = new ConcurrentQueue<(double Started, TimeSpan Hold)>();
@@ -94,7 +103,7 @@ public class LiveTest : BrowserTest
         var called = 0;
         var done = 0;
         await using var file = TemporaryFile();
-        await Page.RouteAsync(only is null ? new Regex(".*") : new Regex($"^{Regex.Escape(only)}$"), async route =>
+        async Task Handle(IRoute route)
         {
             var started = BenchmarkRow.Now();
             var key = Interlocked.Increment(ref called);
@@ -105,7 +114,7 @@ public class LiveTest : BrowserTest
                 unfinished[key] = (route.Request.Url, "logging");
                 try
                 {
-                    Write(file, route.Request);
+                    Write(file, route.Request, readBodies);
                 }
                 catch (Exception exception)
                 {
@@ -114,7 +123,10 @@ public class LiveTest : BrowserTest
                 unfinished[key] = (route.Request.Url, "processing");
                 if (processing > TimeSpan.Zero) await Task.Delay(processing);
                 unfinished[key] = (route.Request.Url, "continuing");
-                await route.ContinueAsync();
+                if (mockHosts is null)
+                    await route.ContinueAsync();
+                else
+                    await route.FulfillAsync(new() { BodyBytes = Image, ContentType = "image/svg+xml" });
                 holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
                 finished.Enqueue((route.Request.Url, started, BenchmarkRow.Now()));
             }
@@ -127,7 +139,11 @@ public class LiveTest : BrowserTest
                 unfinished.TryRemove(key, out _);
                 Interlocked.Increment(ref done);
             }
-        });
+        }
+        if (mockHosts is null)
+            await Page.RouteAsync(new Regex(".*"), Handle);
+        else
+            foreach (var host in mockHosts) await Page.RouteAsync($"https://{host}/**", Handle);
 
         try
         {
@@ -143,16 +159,16 @@ public class LiveTest : BrowserTest
         await WaitForHandlersAsync(() => Volatile.Read(ref called), () => Volatile.Read(ref done));
         var page = await Page.EvaluateAsync<string>(ReadPage);
 
-        if (only is not null) Assert.IsTrue(holds.Any(), $"{only} was not intercepted; in the page's list: {page.Contains(only)}");
+        if (mockHosts is not null) Assert.IsTrue(holds.Any(), $"no request to {string.Join(" or ", mockHosts)} was intercepted; in the page's list: {mockHosts.Any(host => page.Contains($"//{host}/"))}");
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
         BenchmarkRow.Append(TestContext, site, page, log, holds, last, handled: finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
     }
 
-    private static void Write(StreamWriter file, IRequest request)
+    private static void Write(StreamWriter file, IRequest request, bool readBodies)
     {
         var headers = string.Join("\n", request.Headers.Select(header => $"{header.Key}: {header.Value}"));
-        lock (file) file.WriteLine($"{request.Method} {request.Url}\n{headers}\n\n{request.PostData}\n");
+        lock (file) file.WriteLine($"{request.Method} {request.Url}\n{headers}\n\n{(readBodies ? request.PostData : null)}\n");
     }
 
     private static string Unfinished(ICollection<(string Url, string Step)> handlers) =>

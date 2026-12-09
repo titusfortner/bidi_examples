@@ -6,8 +6,9 @@ using OpenQA.Selenium.BiDi.Network;
 
 namespace Selenium.Benchmark;
 
-// Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of
-// awaited work to Intercept, and Single does what Process does for only one request the page makes while loading, filtered by URL. Compare with LogTest.Baseline.
+// Request-phase handlers on live sites: Observe and Intercept log each request with its body, InterceptWithoutBodies logs
+// only headers, Process adds 20 ms of awaited work to Intercept, and MockImages answers every request to the site's image
+// hosts, filtered by hostname, with one small image. Compare with LogTest.Baseline.
 // Classic navigation and scripts hang in Chrome while a request is intercepted (SeleniumHQ/selenium#17373),
 // so every test here navigates and reads the page through the BiDi browsing context.
 [TestClass]
@@ -35,12 +36,14 @@ public class LiveTest : DriverTest
         }
         """;
 
-    private static readonly Dictionary<string, string> Targets = new()
+    private static readonly Dictionary<string, string[]> ImageHosts = new()
     {
-        ["https://en.wikipedia.org/wiki/Moon"] = "https://en.wikipedia.org/static/images/icons/enwiki-25.svg",
-        ["https://www.nbcnews.com/"] = "https://www.nbcnews.com/bentoapi/broadcastSchedules",
-        ["https://github.com/SeleniumHQ/selenium"] = "https://github.com/SeleniumHQ/selenium/actions/workflows/ci.yml/badge.svg?event=push",
+        ["https://en.wikipedia.org/wiki/Moon"] = ["upload.wikimedia.org", "thumb.wikimedia.org"],
+        ["https://www.nbcnews.com/"] = ["media-cldnry.s-nbcnews.com"],
+        ["https://github.com/SeleniumHQ/selenium"] = ["avatars.githubusercontent.com", "camo.githubusercontent.com"],
     };
+
+    private static readonly byte[] Image = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "logo.svg"));
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
@@ -58,15 +61,21 @@ public class LiveTest : DriverTest
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    public Task InterceptWithoutBodies(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.Zero, readBodies: false);
+
+    [TestMethod]
+    [DataRow("https://en.wikipedia.org/wiki/Moon")]
+    [DataRow("https://www.nbcnews.com/")]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
     public Task Process(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
     [DataRow("https://en.wikipedia.org/wiki/Moon")]
     [DataRow("https://www.nbcnews.com/")]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
-    public Task Single(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.FromMilliseconds(20), only: Targets[site]);
+    public Task MockImages(string site) => LogRequestsAsync(site, intercept: true, processing: TimeSpan.Zero, readBodies: false, mockHosts: ImageHosts[site]);
 
-    private async Task LogRequestsAsync(string site, bool intercept, TimeSpan processing, string? only = null)
+    private async Task LogRequestsAsync(string site, bool intercept, TimeSpan processing, bool readBodies = true, string[]? mockHosts = null)
     {
         await using var bidi = await Driver.AsBiDiAsync();
         var context = (await bidi.BrowsingContext.GetTreeAsync()).Contexts[0].Context;
@@ -78,16 +87,12 @@ public class LiveTest : DriverTest
         var called = 0;
         var done = 0;
         await using var file = TemporaryFile();
-        var collector = await bidi.Network.AddDataCollectorAsync([DataType.Request], 10_000_000);
-        if (intercept) await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent], new() { UrlPatterns = only is null ? null : [only] });
+        var collector = readBodies ? await bidi.Network.AddDataCollectorAsync([DataType.Request], 10_000_000) : null;
+        if (intercept) await bidi.Network.AddInterceptAsync([InterceptPhase.BeforeRequestSent], new() { UrlPatterns = mockHosts is null ? null : [.. mockHosts.Select(host => new PatternUrlPattern { Hostname = host })] });
         await using var handler = await bidi.Network.BeforeRequestSent.SubscribeAsync(async e =>
         {
             double started = e.Timestamp.ToUnixTimeMilliseconds();
-            if (only is not null && !e.IsBlocked)
-            {
-                if (e.Request.Url == only) log.Enqueue((e.Request.Method, e.Request.Url, null, false, started));
-                return;
-            }
+            if (mockHosts is not null && !e.IsBlocked) return;
             var key = Interlocked.Increment(ref called);
             log.Enqueue((e.Request.Method, e.Request.Url, null, e.IsBlocked, started));
             var start = Stopwatch.GetTimestamp();
@@ -96,7 +101,7 @@ public class LiveTest : DriverTest
                 unfinished[key] = (e.Request.Url, "logging");
                 try
                 {
-                    var body = e.Request.BodySize > 0
+                    var body = collector is not null && e.Request.BodySize > 0
                         ? await bidi.Network.GetDataAsync(DataType.Request, e.Request.Request, new() { Collector = collector.Collector }) switch
                         {
                             StringBytesValue text => text.Value,
@@ -116,7 +121,15 @@ public class LiveTest : DriverTest
                 if (e.IsBlocked)
                 {
                     unfinished[key] = (e.Request.Url, "continuing");
-                    await bidi.Network.ContinueRequestAsync(e.Request.Request);
+                    if (mockHosts is null)
+                        await bidi.Network.ContinueRequestAsync(e.Request.Request);
+                    else
+                        await bidi.Network.ProvideResponseAsync(e.Request.Request, new()
+                        {
+                            StatusCode = 200,
+                            Headers = [new Header("Content-Type", "image/svg+xml")],
+                            Body = Image
+                        });
                     holds.Enqueue((started, Stopwatch.GetElapsedTime(start)));
                 }
                 finished.Enqueue((e.Request.Url, started, BenchmarkRow.Now()));
@@ -146,7 +159,7 @@ public class LiveTest : DriverTest
         await WaitForHandlersAsync(() => Volatile.Read(ref called), () => Volatile.Read(ref done));
         var page = await context.Script.CallFunctionAsync<string>(ReadPage, awaitPromise: true);
 
-        if (only is not null) Assert.IsTrue(holds.Any(), $"{only} was not intercepted; in the page's list: {page!.Contains(only)}, events for it not blocked: {log.Count(entry => entry.Url == only && entry.Blocked == false)}");
+        if (mockHosts is not null) Assert.IsTrue(holds.Any(), $"no request to {string.Join(" or ", mockHosts)} was intercepted; in the page's list: {mockHosts.Any(host => page!.Contains($"//{host}/"))}");
         var beforeLoad = BenchmarkRow.StartedBeforeLoad(page!);
         var last = finished.Where(entry => beforeLoad(entry.Url, entry.Started) == true).Max(entry => (double?)entry.Finished);
         BenchmarkRow.Append(TestContext, site, page!, log, holds, last, handled: finished, navigated: navigated, nextCommand: nextCommand, errors: errors);
