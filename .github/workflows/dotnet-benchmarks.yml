@@ -1,0 +1,337 @@
+# Runs dotnet/benchmark.cs on GitHub-hosted runners, one job per round of each experiment, keeps each job's data as an
+# artifact and reports each experiment's rounds together. Every comparison the runner makes is within a round, so a job
+# holds all libraries and all latencies of its round on one machine.
+name: dotnet benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiments:
+        description: "Experiments, separated by ';', each the runner's scenario and site arguments (one job each); empty runs the default set"
+        type: string
+        default: ""
+      latencies:
+        description: "Round-trip latencies in ms for --latency (a grid behind Toxiproxy on the runner); 'none' runs locally with no grid"
+        type: string
+        default: "0,50,100,150"
+      rounds:
+        description: "Rounds"
+        type: string
+        default: "5"
+      browser:
+        description: "Browser; on firefox Playwright runs its own patched Firefox, which it cannot drive through the grid, only through its own server"
+        type: choice
+        options:
+          - chrome
+          - firefox
+        default: chrome
+      image:
+        description: "Runner image"
+        type: choice
+        options:
+          - ubuntu-24.04
+          - macos-15
+        default: ubuntu-24.04
+
+permissions:
+  contents: read
+
+# Named explicitly for pipefail: the unnamed default is bash -e, so the run step would end with tee's status, not the runner's.
+defaults:
+  run:
+    shell: bash
+
+env:
+  DOTNET_SDK: 10.0.102
+  TEMURIN_JDK: 21.0.9+10
+  CHROME_FOR_TESTING: 158.0.8127.107
+  # Chrome for Testing publishes no checksums; these are the MD5s its storage reports for each zip (x-goog-hash).
+  CHROME_MD5_LINUX64: 56a25965e442d768136724f0c1c5e2cc
+  CHROMEDRIVER_MD5_LINUX64: 317105085601bc2bb0a0043af8f4de8e
+  CHROME_MD5_MAC_ARM64: a815a7f9284bc21694c1db3ee59ec2b8
+  CHROMEDRIVER_MD5_MAC_ARM64: ebb84acd4fdaf453e2b72fd2a0a5c22e
+  FIREFOX: "159.0"
+  FIREFOX_SHA256_LINUX64: 54536fcd120af484d4c56272a5a1cf4af57b9c713d1a3b1e775da192dd541fcd
+  GECKODRIVER: 0.37.1
+  GECKODRIVER_SHA256_LINUX64: e815130ea95983e162ae91843b48d3a3ce991735635fce83a647afde21e09f7e
+  SELENIUM_GRID: 4.51.0
+  SELENIUM_GRID_SHA256: f4ddbb992fd99c4152934b832c5fe5502a5ca207a1d1cb96af8e5068955c5037
+  TOXIPROXY: 2.13.0
+  TOXIPROXY_SHA256_LINUX_AMD64: bf529e8bb9a05cd293f45a3f1d0aa66ff9469680dcdca7e0ebeae21f1b83de89
+  TOXIPROXY_SHA256_DARWIN_ARM64: 21e5d0cbfc4af6e9967f617ee7a1645fa26181220fee3961630311a8de14705c
+  DEFAULT_EXPERIMENTS: "LogTest control/; MatchTest control/"
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      experiments: ${{ steps.plan.outputs.experiments }}
+      latencies: ${{ steps.plan.outputs.latencies }}
+      rounds: ${{ steps.plan.outputs.rounds }}
+      round_numbers: ${{ steps.plan.outputs.round_numbers }}
+    steps:
+      - name: Plan one job per round of each experiment
+        id: plan
+        env:
+          IN_EXPERIMENTS: ${{ inputs.experiments }}
+          IN_LATENCIES: ${{ inputs.latencies }}
+          IN_ROUNDS: ${{ inputs.rounds }}
+        run: |
+          experiments=${IN_EXPERIMENTS:-$DEFAULT_EXPERIMENTS} latencies=$IN_LATENCIES rounds=$IN_ROUNDS
+          # GitHub replaces an empty input with its default, so a run without the grid has to be asked for by name.
+          [ "$latencies" != none ] || latencies=
+          [[ $rounds =~ ^[1-9][0-9]*$ ]] || { echo "::error::rounds must be a positive number, not '$rounds'"; exit 1; }
+          [[ -z $latencies || $latencies =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "::error::latencies must be like 0,50,100,150, not '$latencies'"; exit 1; }
+          json=$(printf '%s' "$experiments" | tr ';' '\n' | jq -R -s -c '
+            split("\n") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) | to_entries
+            | map({name: "\(.key + 1)-\(.value | ascii_downcase | gsub("[^a-z0-9]+"; "-") | gsub("^-|-$"; ""))", args: .value})')
+          [ "$json" != "[]" ] || { echo "::error::no experiments"; exit 1; }
+          jobs=$(( $(echo "$json" | jq length) * rounds ))
+          [ "$jobs" -le 256 ] || { echo "::error::$jobs jobs, above a matrix's 256"; exit 1; }
+          echo "$json" | jq .
+          {
+            echo "experiments=$json"; echo "latencies=$latencies"; echo "rounds=$rounds"
+            echo "round_numbers=$(jq -c -n --argjson n "$rounds" '[range(1; $n + 1)]')"
+          } >> "$GITHUB_OUTPUT"
+
+  benchmark:
+    needs: plan
+    name: ${{ matrix.experiment.args }} on ${{ inputs.browser }} (round ${{ matrix.round }})
+    runs-on: ${{ inputs.image }}
+    # A round of WorkTest at four latencies took 76 minutes on ubuntu-24.04; the limit leaves room for slower machines.
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        experiment: ${{ fromJSON(needs.plan.outputs.experiments) }}
+        round: ${{ fromJSON(needs.plan.outputs.round_numbers) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_SDK }}
+          skip-lts-prepass: true
+
+      # The image has newer SDKs, and dotnet picks the newest unless a global.json says otherwise. It goes above the
+      # checkout so the tree stays clean for the runner's metadata.
+      - name: Pin the .NET SDK
+        run: |
+          printf '{ "sdk": { "version": "%s", "rollForward": "disable" } }\n' "$DOTNET_SDK" > "$GITHUB_WORKSPACE/../global.json"
+          cd dotnet && test "$(dotnet --version)" = "$DOTNET_SDK"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.TEMURIN_JDK }}
+          verify-signature: true
+
+      - name: Install the browser and its driver, the Selenium Grid jar and Toxiproxy
+        env:
+          BENCHMARK_BROWSER: ${{ inputs.browser }}
+        run: |
+          [ "$BENCHMARK_BROWSER" = chrome ] || [ "$RUNNER_OS-$RUNNER_ARCH" = Linux-X64 ] || { echo "::error::Firefox is pinned only for Linux X64"; exit 1; }
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64)
+              cft=linux64 chrome_md5=$CHROME_MD5_LINUX64 driver_md5=$CHROMEDRIVER_MD5_LINUX64
+              toxiproxy=linux-amd64 toxiproxy_sha256=$TOXIPROXY_SHA256_LINUX_AMD64 chrome=chrome-linux64/chrome ;;
+            macOS-ARM64)
+              cft=mac-arm64 chrome_md5=$CHROME_MD5_MAC_ARM64 driver_md5=$CHROMEDRIVER_MD5_MAC_ARM64
+              toxiproxy=darwin-arm64 toxiproxy_sha256=$TOXIPROXY_SHA256_DARWIN_ARM64
+              chrome="chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" ;;
+            *) echo "::error::no pinned downloads for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
+          esac
+          tools=$RUNNER_TEMP/benchmark-tools
+          mkdir -p "$tools/bin" && cd "$tools"
+          fetch() {
+            curl --fail --silent --show-error --location --retry 3 -o "$2" "$1"
+            local actual
+            actual=$(python3 -I -c 'import hashlib, sys; print(hashlib.file_digest(open(sys.argv[2], "rb"), sys.argv[1]).hexdigest())' "$3" "$2")
+            [ "$actual" = "$4" ] || { echo "::error::$1: $3 $actual, expected $4"; exit 1; }
+          }
+          fetch "https://github.com/SeleniumHQ/selenium/releases/download/selenium-$SELENIUM_GRID/selenium-server-$SELENIUM_GRID.jar" \
+            "selenium-server-$SELENIUM_GRID.jar" sha256 "$SELENIUM_GRID_SHA256"
+          fetch "https://github.com/Shopify/toxiproxy/releases/download/v$TOXIPROXY/toxiproxy-server-$toxiproxy" \
+            bin/toxiproxy-server sha256 "$toxiproxy_sha256"
+          chmod +x bin/toxiproxy-server
+          if [ "$BENCHMARK_BROWSER" = firefox ]; then
+            fetch "https://archive.mozilla.org/pub/firefox/releases/$FIREFOX/linux-x86_64/en-US/firefox-$FIREFOX.tar.xz" \
+              firefox.tar.xz sha256 "$FIREFOX_SHA256_LINUX64"
+            fetch "https://github.com/mozilla/geckodriver/releases/download/v$GECKODRIVER/geckodriver-v$GECKODRIVER-linux64.tar.gz" \
+              geckodriver.tar.gz sha256 "$GECKODRIVER_SHA256_LINUX64"
+            tar -xJf firefox.tar.xz && tar -xzf geckodriver.tar.gz && rm firefox.tar.xz geckodriver.tar.gz
+            chrome=
+          else
+            cft_url=https://storage.googleapis.com/chrome-for-testing-public/$CHROME_FOR_TESTING/$cft
+            fetch "$cft_url/chrome-$cft.zip" chrome.zip md5 "$chrome_md5"
+            fetch "$cft_url/chromedriver-$cft.zip" chromedriver.zip md5 "$driver_md5"
+            unzip -q chrome.zip && unzip -q chromedriver.zip && rm chrome.zip chromedriver.zip
+          fi
+
+          if [ "$RUNNER_OS" = Linux ]; then
+            if [ -n "$chrome" ]; then
+              missing=$(ldd "$chrome" | grep 'not found' || true)
+              [ -z "$missing" ] || { echo "::error::Chrome for Testing needs libraries this image lacks"; echo "$missing"; exit 1; }
+            fi
+            # Ubuntu 24.04 restricts unprivileged user namespaces to binaries with an AppArmor profile, and neither Chrome for
+            # Testing nor the Firefox tarball has one, so their sandboxes cannot start. Lifting it keeps sandboxing a controlled variable.
+            if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            fi
+          fi
+          if [ "$BENCHMARK_BROWSER" = firefox ]; then
+            "$tools/firefox/firefox" --version | grep -F "Firefox $FIREFOX"
+            "$tools/geckodriver" --version | grep -F "geckodriver $GECKODRIVER"
+            { echo "BENCHMARK_FIREFOX=$tools/firefox/firefox"; echo "BENCHMARK_GECKODRIVER=$tools/geckodriver"; } >> "$GITHUB_ENV"
+          else
+            "$tools/$chrome" --version | grep -F "$CHROME_FOR_TESTING"
+            "$tools/chromedriver-$cft/chromedriver" --version | grep -F "$CHROME_FOR_TESTING"
+            { echo "BENCHMARK_CHROME=$tools/$chrome"; echo "BENCHMARK_CHROMEDRIVER=$tools/chromedriver-$cft/chromedriver"; } >> "$GITHUB_ENV"
+          fi
+          bin/toxiproxy-server --version | grep -F "$TOXIPROXY"
+          {
+            echo "SELENIUM_SERVER_JAR=$tools/selenium-server-$SELENIUM_GRID.jar"
+            echo "DATA=$RUNNER_TEMP/benchmark-data"
+          } >> "$GITHUB_ENV"
+          echo "$tools/bin" >> "$GITHUB_PATH"
+
+      # Playwright drives its own patched Firefox, not the pinned one: without the grid, or through its own server.
+      - name: Install Playwright's Firefox
+        if: inputs.browser == 'firefox'
+        working-directory: dotnet
+        run: |
+          dotnet build Playwright
+          pwsh Playwright/bin/Debug/net10.0/playwright.ps1 install --with-deps firefox
+
+      - name: Run the benchmark
+        id: run
+        working-directory: dotnet
+        # Below the job's limit, so the data is still uploaded when a run takes too long.
+        timeout-minutes: 320
+        env:
+          ARGS: ${{ matrix.experiment.args }}
+          ROUND: ${{ matrix.round }}
+          LATENCIES: ${{ needs.plan.outputs.latencies }}
+          BENCHMARK_EXPERIMENT: ${{ matrix.experiment.name }}
+          BENCHMARK_BROWSER: ${{ inputs.browser }}
+          # Ad servers skip browsers that identify as headless, so headless loads of ad-heavy pages hold far fewer requests.
+          HEADED: "1"
+          RUN: gh${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.experiment.name }}
+        run: |
+          set -f
+          mkdir -p "$DATA"
+          latency=()
+          [ -z "$LATENCIES" ] || latency=(--latency "$LATENCIES")
+          display=()
+          [ "$RUNNER_OS" != Linux ] || display=(xvfb-run --auto-servernum --server-args "-screen 0 1920x1080x24")
+          # ARGS is split into words on purpose: it is the runner's argument list.
+          "${display[@]}" dotnet run benchmark.cs -- 1 $ARGS "${latency[@]}" --browser "$BENCHMARK_BROWSER" --run "$RUN" --first-round "$ROUND" --data "$DATA" 2>&1 | tee "$DATA/console.txt"
+
+      - name: Write the tables to the job summary
+        if: always() && env.DATA != ''
+        env:
+          EXPERIMENT: ${{ matrix.experiment.args }}
+          ROUND: ${{ matrix.round }}
+          ROUNDS: ${{ needs.plan.outputs.rounds }}
+          LATENCIES: ${{ needs.plan.outputs.latencies }}
+          OUTCOME: ${{ steps.run.outcome }}
+          BENCHMARK_BROWSER: ${{ inputs.browser }}
+        run: |
+          shopt -s nullglob
+          metas=("$DATA"/*.meta.json)
+          console=$DATA/console.txt
+          if [ ${#metas[@]} -eq 1 ] && [ -f "$console" ]; then
+            console=${metas[0]%.meta.json}.console.txt
+            mv "$DATA/console.txt" "$console"
+          fi
+          {
+            echo "## $EXPERIMENT, round $ROUND"
+            echo
+            echo "round $ROUND of $ROUNDS, $BENCHMARK_BROWSER, latencies ${LATENCIES:-none (no grid)}, $ImageOS $ImageVersion $RUNNER_ARCH, run step: $OUTCOME"
+            echo
+            for meta in "${metas[@]}"; do
+              jq -r '"run \(.run): \(if .run_seconds then "\(.run_seconds) s" else "did not finish" end), failed loads \(.failed_loads // "not recorded"), \(.machine.cpu), \(.machine.cores) cores, apparmor_restrict_unprivileged_userns \(.machine.apparmor_restrict_unprivileged_userns // "-")"' "$meta"
+            done
+            echo
+            echo '```text'
+            if [ -f "$console" ]; then sed -n '/^machine: load average/,$p' "$console" | head -c 900000 || true; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the run's data
+        if: always() && env.DATA != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.experiment.name }}-r${{ matrix.round }}
+          path: ${{ env.DATA }}
+          retention-days: 90
+          if-no-files-found: warn
+
+  report:
+    needs: [plan, benchmark]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_SDK }}
+          skip-lts-prepass: true
+
+      - name: Pin the .NET SDK
+        run: |
+          printf '{ "sdk": { "version": "%s", "rollForward": "disable" } }\n' "$DOTNET_SDK" > "$GITHUB_WORKSPACE/../global.json"
+          cd dotnet && test "$(dotnet --version)" = "$DOTNET_SDK"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rounds
+
+      - name: Report each experiment's rounds together
+        working-directory: dotnet
+        env:
+          EXPERIMENTS: ${{ needs.plan.outputs.experiments }}
+          ROUNDS: ${{ needs.plan.outputs.rounds }}
+          LATENCIES: ${{ needs.plan.outputs.latencies }}
+          IMAGE: ${{ inputs.image }}
+          BENCHMARK_BROWSER: ${{ inputs.browser }}
+          PREFIX: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          shopt -s nullglob
+          reports=$RUNNER_TEMP/reports
+          mkdir -p "$reports"
+          count=$(echo "$EXPERIMENTS" | jq length)
+          echo "$EXPERIMENTS" | jq -r '.[] | [.name, .args] | @tsv' | while IFS=$'\t' read -r name args; do
+            experiment=$RUNNER_TEMP/experiments/$name
+            mkdir -p "$experiment"
+            jobs=("$RUNNER_TEMP/rounds/$PREFIX-$name-r"*)
+            [ ${#jobs[@]} -eq 0 ] || mv "${jobs[@]}" "$experiment/"
+            dotnet run benchmark.cs -- "$experiment" < /dev/null > "$reports/$name.txt" 2>&1 || true
+            {
+              echo "## $args"
+              echo
+              echo "${#jobs[@]} of $ROUNDS rounds have data, $BENCHMARK_BROWSER, latencies ${LATENCIES:-none (no grid)}, $IMAGE"
+              echo
+              echo '```text'
+              head -c $(( 900000 / count )) "$reports/$name.txt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload the reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dotnet-benchmark-${{ github.run_id }}-${{ github.run_attempt }}-report
+          path: ${{ runner.temp }}/reports
+          retention-days: 90
+          if-no-files-found: warn

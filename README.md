@@ -45,6 +45,11 @@ dotnet/      Selenium/   Playwright/        Dramaturge/
 Every scenario is one file with the same name in every project, so `request/headers` can be opened in
 each and compared.
 
+The three .NET projects also hold benchmarks of the same network features, run together by
+`dotnet/benchmark.cs` and described in [CONVENTIONS.md](CONVENTIONS.md#benchmarks).
+[dotnet/README.md](dotnet/README.md) has the comparison of request handlers on live pages and how to
+run it.
+
 ## Status
 
 - Python Playwright (sync and async) and .NET Playwright: every scenario Playwright can do.
