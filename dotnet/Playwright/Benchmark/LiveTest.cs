@@ -6,7 +6,7 @@ using Microsoft.Playwright;
 namespace Playwright.Benchmark;
 
 // Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of awaited
-// work to Intercept, and MockImages answers every request to NBC News's image host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
+// work to Intercept, and MockImages answers every request to the site's image host, filtered by hostname, with one small image. Compare with LogTest.Baseline.
 [TestClass]
 [BenchmarkOnly]
 public class LiveTest : BrowserTest
@@ -31,12 +31,13 @@ public class LiveTest : BrowserTest
         }
         """;
 
-    private static readonly string[] ImageHosts = ["media-cldnry.s-nbcnews.com"];
+    private static readonly string[] ImageHosts = ["media-cldnry.s-nbcnews.com", "avatars.githubusercontent.com"];
 
     private static readonly byte[] Image = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "cases", "fixtures", "logo.svg"));
 
     [TestMethod]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
     public async Task Observe(string site)
     {
         var log = new ConcurrentQueue<(string Method, string Url, int? Status, bool? Blocked, double? Started)>();
@@ -72,6 +73,7 @@ public class LiveTest : BrowserTest
     public Task Process(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
     [DataRow("https://www.nbcnews.com/")]
     public Task MockImages(string site) => InterceptAsync(site, TimeSpan.Zero, mockHosts: ImageHosts);
 

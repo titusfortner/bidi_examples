@@ -8,7 +8,7 @@ using WebDriverBiDi.Session;
 namespace DramaturgeExamples.Benchmark;
 
 // Request-phase handlers on live sites: Observe and Intercept log each request with its body, Process adds 20 ms of awaited
-// work to Intercept, and MockImages answers every request to NBC News's image host, filtered by hostname, with one small image. Each scenario runs only on the site that shows its cost. Compare with LogTest.Baseline.
+// work to Intercept, and MockImages answers every request to the site's image host, filtered by hostname, with one small image. Compare with LogTest.Baseline.
 // Observe and the request bodies use the group's WebDriverBiDi driver: Page has no request event and Route has no body.
 [TestClass]
 [BenchmarkOnly]
@@ -34,12 +34,13 @@ public class LiveTest : NewBrowserPageTest
         }
         """;
 
-    private static readonly string[] ImageHosts = ["media-cldnry.s-nbcnews.com"];
+    private static readonly string[] ImageHosts = ["media-cldnry.s-nbcnews.com", "avatars.githubusercontent.com"];
 
     private static readonly byte[] Image = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "logo.svg"));
 
     [TestMethod]
     [DataRow("https://github.com/SeleniumHQ/selenium")]
+    [DataRow("https://www.nbcnews.com/")]
     public async Task Observe(string site)
     {
         BiDiDriver driver = Browser.Group.Driver;
@@ -96,6 +97,7 @@ public class LiveTest : NewBrowserPageTest
     public Task Process(string site) => InterceptAsync(site, TimeSpan.FromMilliseconds(20));
 
     [TestMethod]
+    [DataRow("https://github.com/SeleniumHQ/selenium")]
     [DataRow("https://www.nbcnews.com/")]
     public Task MockImages(string site) => InterceptAsync(site, TimeSpan.Zero, mockHosts: ImageHosts);
 
